@@ -1,0 +1,36 @@
+% ─────────────────────────────────────────────────────────────────────────────
+% Chapter 6  Conclusion. 取自 CVPR 投稿版 sec/6_conclusion.tex.
+% ─────────────────────────────────────────────────────────────────────────────
+\chapter{Conclusion}
+\label{sec:conclusion}
+
+This thesis presented \method, a training-free method that bounds the memory of high-resolution VLMs by
+deciding which tiles to encode before the vision encoder. A partial pass of the VLM over low-resolution
+coverage tiles ranks the high-resolution detail tiles by their relevance to the question, boundary scoring
+re-examines a bounded set of candidates near the selection cutoff, and only the selected tiles are encoded
+and streamed into the KV cache. On InternVL3.5, \method keeps 95.0\% of the uncompressed accuracy with
+5.0$\times$ less memory and is the most accurate method under every memory limit. Its peak memory stays
+constant from 7 to 188 tiles, so one GPU serves 41$\times$ more requests than the uncompressed model.
+
+\section{Limitations}
+\label{sec:limitations}
+
+\method requires independently encoded image tiles, as
+in InternVL3.5 and LLaVA-OneVision~\cite{llavaov},
+but is evaluated only on InternVL3.5. It does not
+directly support native-resolution encoders with
+cross-region attention~\cite{qwen2vl}.
+
+\section{Future Work}
+\label{sec:future}
+
+Future work includes improving prior recall for small objects,
+evaluating other VLMs, and extending to
+native-resolution encoders and video.
+
+\section*{Statement on the Use of AI Tools}
+\addcontentsline{toc}{section}{Statement on the Use of AI Tools}
+
+Claude Code assisted with limited restructuring of the Abstract, Introduction, Experiments, and Conclusion,
+with limited review of author-written code, and with converting the conference manuscript into the format
+of this thesis. The author has checked all suggestions.

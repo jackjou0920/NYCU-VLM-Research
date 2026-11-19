@@ -1,0 +1,39 @@
+% ─────────────────────────────────────────────────────────────────────────────
+% Sec. 2  Related Work. One paragraph per motivation: cost of resolution, pruning too late (incl. KV
+% compression), downscaling loses detail.
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{High-resolution VLMs.}
+Most open VLMs reach near-native resolution by dynamic tiling: the image is split into fixed-size crops
+that are encoded independently and appended with a downscaled global
+view~\cite{monkey,llavauhd,llavanext,internvl15,llavaov,internvl35}; others encode the image at its native
+resolution directly~\cite{qwen2vl}. Either way, the number of visual tokens grows with the image area.
+
+\paragraph{Visual token compression.}
+Training-free methods reduce visual tokens either after the vision encoder, using its attention or
+token similarity~\cite{tome,prumerge,visionzip}, or inside the language model, guided by text-to-image
+attention~\cite{fastv,pdrop,sparsevlm} or information flow~\cite{ifprune}. For tiled high-resolution
+inputs, the global view can also distribute the token budget over the crops~\cite{hired,globalcom2}.
+All of them select among tokens that have already been computed (\cref{sec:prelim}). \method
+selects before the vision encoder and keeps whole tiles rather than scattered tokens, which preserves the
+spatial layout of text and small objects.
+
+\paragraph{KV cache compression.}
+For language models, the KV cache is compressed by evicting tokens with low accumulated
+attention~\cite{h2o} or by keeping attention sinks and a recent window~\cite{streamingllm}, and paged
+memory packs the caches of many requests on one GPU~\cite{pagedattention}. Eviction acts after the cache
+has been built, so it does not reduce the peak of prefilling a long visual sequence. \method never builds
+the full cache, and its fixed-size cache fits paged serving directly.
+
+\paragraph{Zooming and visual search.}
+Downscaling the whole image can lose small targets that fall below the resolution of a
+single patch (\cref{tab:downscale}). Zoom-in methods therefore locate relevant regions at higher
+resolution using VLM attention~\cite{vicrop}, a trained search model~\cite{vstar}, tree
+search~\cite{zoomeye,dyfo}, or an external retriever~\cite{rap}. These methods often require
+additional model passes to explore candidate regions, introducing extra inference cost.
+\method instead uses a single partial pass over a low-resolution view to identify
+which detail tiles are worth encoding. Unlike methods centered on visual exploration,
+\method integrates question-aware selection with budget-bounded execution, jointly
+controlling vision encoding, LLM prefill, and KV-cache memory.

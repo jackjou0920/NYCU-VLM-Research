@@ -1,0 +1,283 @@
+% ─────────────────────────────────────────────────────────────────────────────
+% Sec. 4  Method (preliminaries moved to 3_motivation.tex). Every number here matches foveatile_internvl.py / foveatile_config.py (frozen v1.0).
+% ─────────────────────────────────────────────────────────────────────────────
+
+\section{\method}
+\label{sec:method}
+
+Our method addresses the three requirements identified in
+\cref{sec:motivation}: selecting regions before expensive
+vision encoding, preserving global context while identifying
+relevant details, and refining uncertain selections within
+a bounded budget. It combines a low-resolution view of
+the whole image with question-aware selection of
+high-resolution tiles. Only a bounded set of candidates
+is encoded, and the final visual tokens are streamed into
+the KV cache. \cref{fig:method} provides an overview,
+and \cref{alg:foveatile} details the procedure.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig_overview.pdf}
+  \caption{\textbf{Overview of \method.}
+  The image is represented at two scales: up to $m$
+  low-resolution coverage tiles and $N$ near-native-resolution
+  detail tiles. A partial VLM forward pass over the coverage
+  tiles produces a question-aware relevance prior.
+  Highly ranked detail tiles are retained directly, while
+  candidates near the selection boundary are re-scored
+  using high-resolution question attention. Tiles outside
+  these sets are discarded before vision encoding.
+  Selected tiles are streamed into a bounded KV cache.
+  The V$^*$~Bench~\cite{vstar} example uses $B=1536$
+  ($K=6$). The $3{:}2$ image uses two coverage tiles,
+  leaving four detail slots. Boundary scoring recovers
+  the target tile initially ranked sixth by the prior.}
+  \label{fig:method}
+\end{figure*}
+
+\subsection{Global Coverage and High-Resolution Detail Tiles}
+\label{sec:scales}
+
+The first design requirement is to preserve global context
+without encoding the entire image at high resolution.
+\method therefore represents the image at two scales,
+sharing a budget of $K$ tile slots between them.
+
+\paragraph{Coverage tiles.}
+The whole image is resized into a $c_c\times r_c$ grid
+containing at most $m=\max(1,\lfloor K/2\rfloor)$ tiles.
+Unlike the official tiling strategy, which prioritizes
+aspect-ratio matching, we choose the grid with the
+largest number of tiles satisfying $c_cr_c\le m$ and
+an aspect-ratio distortion of at most $1.75\times$.
+This improves budget utilization while retaining
+the global layout and context. All coverage tiles
+are kept and used to estimate the relevance of
+high-resolution regions (\cref{sec:prior}).
+
+\paragraph{Detail tiles.}
+The image is also divided into the official
+$c\times r$ grid of $N\le N_{\max}=47$
+near-native-resolution tiles. From these candidates,
+\method retains $k=K-c_cr_c$ detail tiles.
+Any coverage slots left unused by the grid are
+assigned to the detail budget. When $m=1$,
+coverage reduces to the official global thumbnail.
+The approximately equal budget allocation between
+the two scales is determined through calibration
+(\cref{sec:impl}).
+
+\subsection{Question-Aware Tile Selection}
+\label{sec:prior}
+
+The second requirement is to identify relevant
+high-resolution regions without encoding them.
+As shown in \cref{sec:reliability}, low-resolution
+attention provides useful question-dependent
+spatial information, even when fine details are
+not resolved~\cite{vicrop}. \method exploits this
+property to construct a relevance prior using
+the existing VLM.
+
+Specifically, we run a partial language-model
+forward pass over
+$[\,\mathbf{x}_b;\mathbf{V}^{c};\mathbf{x}_a\,]$,
+where
+$\mathbf{V}^{c}\in\mathbb{R}^{nc_cr_c\times d}$
+contains the coverage tokens, stopping at
+layer $l_{\text{hi}}$.
+Let $\mathbf{A}^{(l)}$ denote the head-averaged
+attention at layer $l$. The saliency of coverage
+patch $j$ is measured by the attention it receives
+from the question tokens, averaged over the
+middle-to-late layers
+$\mathcal{L}_p=\{l_{\text{lo}},\dots,l_{\text{hi}}\}$,
+where cross-modal information is transferred
+to the question~\cite{crossmodalflow}:
+\begin{equation}
+  s_j=\frac{1}{|\mathcal{L}_p|}
+      \sum_{l\in\mathcal{L}_p}
+      \frac{1}{|\mathbf{x}_a|}
+      \sum_{i\in\mathbf{x}_a}
+      \mathbf{A}^{(l)}_{i,j}.
+  \label{eq:saliency}
+\end{equation}
+
+After min-max normalization, each coverage patch
+is mapped to the detail tile containing its center
+in normalized image coordinates. The prior score
+of detail tile $t$ is the mean saliency of its
+corresponding patches,
+$\pi_t=\frac{1}{|P_t|}\sum_{j\in P_t}s_j$,
+followed by min-max normalization.
+
+This prior requires only one partial forward pass
+over $|\mathbf{x}_b|+nc_cr_c+|\mathbf{x}_a|$
+tokens, independent of the number of candidate
+detail tiles $N$. We extract only the attention
+rows needed by \cref{eq:saliency} while retaining
+fused attention for the forward pass, avoiding
+materialization of the full attention matrix.
+The pass also produces the prefix KV cache of
+$[\,\mathbf{x}_b;\mathbf{V}^{c}\,]$,
+which is reused during boundary scoring.
+
+\subsection{Selection-Boundary Refinement}
+\label{sec:boundary}
+
+The coarse prior reduces the candidate space, but
+its ranking is imperfect because small visual
+details may be lost at low resolution
+(\cref{sec:reliability}). Rather than encoding all
+detail tiles, \method refines only a bounded set
+near the selection cutoff. This follows the
+retrieve-then-rerank principle, where expensive
+scoring is applied only to a limited candidate
+set~\cite{monobert}.
+
+Let the detail tiles be ranked by $\pi_t$,
+with $k$ available detail slots and a scoring
+window of size $S$. We define
+$a=\min(k,\lfloor S/2\rfloor)$.
+The top $k-a$ tiles are retained directly,
+while the next $S$ tiles form the boundary window.
+These candidates are encoded and re-scored,
+and the top $a$ are retained. All remaining
+tiles are discarded without vision encoding.
+
+For each boundary candidate $t$, we measure
+its question attention at layer $l_q$ in the
+context of the coverage tiles:
+\begin{equation}
+  q_t=\frac{1}{|\mathbf{x}_a|}
+      \sum_{i\in\mathbf{x}_a}
+      \sum_{j\in\mathbf{V}_t}
+      \mathbf{A}^{(l_q)}_{i,j}
+  \quad\text{on}\quad
+  [\,\mathbf{x}_b;\mathbf{V}^{c};
+  \mathbf{V}_t;\mathbf{x}_a\,].
+  \label{eq:qattn}
+\end{equation}
+
+All candidates share the prefix
+$[\,\mathbf{x}_b;\mathbf{V}^{c}\,]$.
+Since this prefix is unchanged, its KV cache
+for layers $1,\dots,l_q$ can be reused from
+the prior pass~\cite{promptcache}. Each candidate
+therefore processes only $n+|\mathbf{x}_a|$
+additional tokens through $l_q$ layers, while
+producing the same attention score as a full
+forward pass over \cref{eq:qattn}.
+
+Candidates are scored independently, and a
+size-$a$ min-heap retains the highest-scoring
+ones as they arrive. Thus, refinement requires
+neither encoding all $N$ tiles nor keeping
+the entire scoring window in GPU memory.
+Setting $S=0$ disables refinement and reduces
+\method to prior-only selection.
+
+\subsection{Budget-Bounded KV-Cache Construction}
+\label{sec:streaming}
+
+The final requirement is to prevent temporary
+visual processing and KV-cache construction
+from exceeding the bounded working set.
+
+\method first prefills $\mathbf{x}_b$, encodes
+the coverage tiles, and computes the prior.
+The directly retained detail tiles and boundary
+candidates are then encoded in raster order,
+using micro-batches of four tiles. Each boundary
+candidate is scored upon arrival, and its encoded
+features are retained only if it enters the
+size-$a$ selection pool.
+
+After selection, the retained detail tiles
+are prefilled in raster order, followed by
+the coverage tiles. This preserves the image-token
+ordering used during training, where detail tiles
+precede the global thumbnail. The final prefill
+uses chunks of 1{,}024 tokens with contiguous
+position ids after $\mathbf{x}_b$.
+Finally, $\mathbf{x}_a$ is prefilled and the
+answer is decoded.
+
+The resulting cache contains at most
+$|\mathbf{x}_b|+nK+|\mathbf{x}_a|$ tokens.
+During construction, the retained visual
+features occupy at most $K$ tile slots plus
+one encoding micro-batch. Temporary scoring
+state is also bounded by the fixed window.
+Thus, GPU memory is controlled by the
+selection budget rather than the total
+number of candidate tiles.
+
+
+\paragraph{Cost.}
+\cref{tab:complexity} shows that \method encodes
+$K-a+S$ tiles and performs one partial prior pass,
+$S$ partial scoring passes, and a final prefill of
+$nK$ visual tokens. For fixed $K$ and $S$, these
+neural workloads and the final KV cache are
+independent of $N$, although candidate ranking
+may still depend on $N$. In contrast, post-encoding
+pruning processes all $N$ tiles through the vision
+encoder, while in-LLM pruning also processes them
+through early language-model layers.
+
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lccc}
+    \toprule
+    Method & ViT & LLM prefill & KV cache \\
+    \midrule
+    Uncompressed & $N$ & $N$ & $N$ \\
+    VisionZip, HiRED & $N$ & $K$ & $K$ \\
+    FastV, SparseVLM & $N$ & $N\!\to\!K$ & $\approx K$ \\
+    IF-Prune & $N^{\ddagger}$ & $N\!\to\!K$ & $\approx K$ \\
+    \method (ours) & $K{-}a{+}S$ &
+      $K{+}m{+}S^{\dagger}$ & $K$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{Neural processing and KV-cache cost}
+  in units of tiles ($n=256$ tokens each).
+  $N$ is the number of candidate detail tiles,
+  and $K$ is the retained tile budget.
+  Text tokens are omitted. $N\!\to\!K$
+  indicates that all $N$ tiles enter the layers
+  before pruning, with $K$ retained afterward.
+  $^{\ddagger}$IF-Prune additionally runs a 1B
+  guide VLM over all tiles.
+  $^{\dagger}$Coverage and boundary candidates
+  pass only through the first $l_{\text{hi}}$
+  and $l_q$ layers, respectively.
+  For a fixed budget and scoring window,
+  only \method bounds neural processing
+  independently of $N$.}
+  \label{tab:complexity}
+\end{table}
+
+
+\subsection{Hyperparameters and calibration}
+\label{sec:impl}
+
+\method requires no training. We calibrate $m/K$,
+$S$, and the default budget on 600 InfoVQA training
+questions and 600 non-Lite MME-RealWorld questions,
+with no overlap with the test images.
+We use $m/K=0.5$, which balances average and
+worst-task accuracy, and
+$S=\{5,4,4,3,3\}$ for
+$B=\{1024,1536,2048,2560,3072\}$.
+The default is $B=1536$ ($K=6$, $m=3$, $S=4$).
+For InternVL3.5-8B, the attention layers are
+$\mathcal{L}_p=\{21,\dots,28\}$ and $l_q=20$.
+These layers were selected in preliminary experiments
+using InfoVQA validation data. The full calibration
+protocol is provided in the supplementary material.
+

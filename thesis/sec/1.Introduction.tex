@@ -1,0 +1,135 @@
+% ─────────────────────────────────────────────────────────────────────────────
+% Chapter 1  Introduction. 內容與數字取自 CVPR 投稿版 sec/1_intro.tex
+% (數字對應 Chapter 5: fig_scaling, tab_main, tab_memcap, tab_scale; V* bbox 統計).
+% ─────────────────────────────────────────────────────────────────────────────
+\chapter{Introduction}
+\label{sec:intro}
+
+High-resolution visual understanding is essential for
+vision-language models (VLMs) to recognize small objects
+and read fine-grained text. To preserve these details,
+modern VLMs divide high-resolution images into many
+near-native-resolution tiles~\cite{internvl15,llavanext,internvl35},
+each producing hundreds of visual tokens. However,
+processing these tiles introduces substantial computation
+and memory overhead. For example, an 8K image requires
+188 tiles, or approximately 48K visual tokens, on
+InternVL3.5-8B~\cite{internvl35}. Its prefill consumes
+12.9\,GB of additional GPU memory and takes 17\,s
+to generate the first token, allowing a 48\,GB GPU to
+hold only three such requests. Since KV-cache memory
+grows with the number of processed tokens~\cite{pagedattention},
+high-resolution VLM inference further increases the
+memory pressure already observed in LLM
+serving~\cite{h2o,streamingllm}.
+
+Existing visual token reduction methods cannot fully
+address this problem because they discard tokens after
+substantial computation has already occurred.
+VisionZip~\cite{visionzip} and HiRED~\cite{hired}
+prune after vision encoding, while FastV~\cite{fastv},
+SparseVLM~\cite{sparsevlm}, and IF-Prune~\cite{ifprune}
+prune within the language model. Consequently, all
+image tiles still pass through the vision encoder, and
+in-LLM pruning also processes the full visual sequence
+in its early layers. At 188 tiles, these in-LLM methods
+require over 8\,GB of GPU memory despite retaining
+only 1,536 tokens. A simpler alternative is to downscale
+the input image before encoding. However, this can
+eliminate essential visual details: on V$^*$~Bench~\cite{vstar},
+80\% of target objects become smaller than a single
+ViT patch in the global thumbnail. Conversely, processing
+only a few high-resolution crops risks losing global
+context or overlooking relevant regions. Thus, reducing
+inference cost requires selecting important regions
+\emph{before encoding}, while preserving both global
+context and fine-grained visual information.
+
+Our analysis reveals two observations that motivate
+this approach. First, question-relevant visual information
+is often spatially sparse. On V$^*$~Bench, target objects
+occupy a median of only 0.08\% of the image area,
+suggesting that encoding every high-resolution tile is
+unnecessary. Second, low-resolution attention provides
+useful but imperfect guidance for identifying relevant
+regions. The VLM's attention over a coarse image
+representation places the target within the top four
+of a median of 24 tiles on 67.0\% of questions,
+compared with 14.8\% for random selection
+(\cref{sec:reliability}). However, the coarse representation
+may still overlook small objects, making its initial
+ranking insufficient for reliable selection. These
+observations suggest that \emph{global coverage and
+selective high-resolution refinement must work together}
+to preserve visual information under a limited budget.
+
+Motivated by these observations, we propose \method,
+a training-free framework following the principle
+\emph{look before you encode}. Inspired by foveated
+vision~\cite{ram,glancefocus}, \method combines three
+coordinated mechanisms. First, low-resolution
+\emph{coverage tiles} preserve global context and allow
+the VLM's own attention to estimate the relevance of
+high-resolution \emph{detail tiles}. Second, boundary
+scoring selectively examines uncertain candidates
+near the selection cutoff to recover potentially missed
+details. Third, streaming KV-cache construction
+processes the retained tiles without materializing the
+full high-resolution sequence. By coordinating these
+mechanisms, \method bounds vision encoding,
+language-model processing, and KV-cache memory
+according to a fixed inference budget rather than the
+total number of image tiles, without additional training
+or a separate selection model.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Contributions}
+\label{sec:contrib}
+
+The contributions of this thesis are summarized as follows.
+\begin{itemize}
+  \item We identify the limitations of post-encoding
+        token reduction and show that question-aware
+        attention over low-resolution images can guide
+        high-resolution region selection. We further
+        demonstrate why coarse selection requires
+        refinement to recover overlooked visual details
+        (\cref{sec:motivation}).
+
+  \item We propose \method, a training-free framework
+        integrating global coverage, question-aware
+        tile selection, bounded boundary refinement,
+        and streaming KV-cache construction. Together,
+        these mechanisms bound neural processing and
+        memory requirements independently of the
+        total number of candidate tiles for a fixed budget
+        (\cref{sec:method}).
+
+  \item We evaluate \method on InternVL3.5 and five
+        high-resolution benchmarks. It retains 95.0\%
+        of uncompressed performance with 5.0$\times$
+        less additional GPU memory. On HR-Bench 8K,
+        its peak memory remains at 0.41\,GB from
+        7 to 188 tiles, enabling at least 3.3$\times$
+        more retained requests than in-LLM pruning
+        and 41$\times$ more than uncompressed inference
+        (\cref{sec:exp}).
+\end{itemize}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Thesis Organization}
+\label{sec:organization}
+
+The remainder of this thesis is organized as follows.
+\cref{sec:related} reviews high-resolution VLMs, visual token compression, KV-cache compression,
+and zoom-in methods.
+\cref{sec:motivation} analyzes where the cost of high-resolution inference comes from and how
+reliably low-resolution attention can locate the relevant regions, and formulates the problem.
+\cref{sec:method} presents \method: its two-scale representation, question-aware tile selection,
+selection-boundary refinement, budget-bounded KV-cache construction, and complete inference procedure.
+\cref{sec:exp} reports the experimental setup, the main results
+under token and memory budgets, the comparison with same-budget downscaling, the resolution and
+model-scale studies, a TTFT breakdown, a per-question-type analysis, and ablations.
+\cref{sec:conclusion} concludes the thesis and discusses limitations and future work.
+The appendices give the implementation of all baselines (\cref{sec:baselines}), the full hyperparameter
+calibration protocol (\cref{sec:calibration}), and supplementary tables (\cref{sec:supp_tables}).

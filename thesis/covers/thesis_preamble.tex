@@ -1,0 +1,50 @@
+% =====================================================================
+% 本論文額外需要的套件與巨集 (由 CVPR 投稿版移植而來)
+% 在 main.tex 中, 於 covers/load_env.tex 之後載入
+% =====================================================================
+
+% --- 套件 -------------------------------------------------------------
+\usepackage[table]{xcolor}   % \rowcolor (表格中標示本方法的底色); 內含 colortbl
+\usepackage{xspace}          % \method 之後自動補空白
+\usepackage{url}             % 參考文獻中的 \url
+\usepackage[section]{placeins} % 浮動物件 (圖/表) 不會跑出所屬的 section
+
+% 演算法不顯示 end for / end if (同 CVPR 版的 algpseudocode [noend])
+\algtext*{EndFor}
+\algtext*{EndIf}
+\algtext*{EndWhile}
+
+% --- 本方法名稱與常用縮寫 ---------------------------------------------
+\newcommand{\method}{FoveaTile\xspace}
+\newcommand{\eg}{e.g.\@\xspace}
+\newcommand{\ie}{i.e.\@\xspace}
+\newcommand{\vs}{vs.\@\xspace}
+
+% 表格中本方法列的底色
+\definecolor{oursbg}{HTML}{E8F0FC}
+
+% --- 圖表格式 -----------------------------------------------------------
+% 學校樣板: 圖的標題在圖下方, 表的標題在表上方
+\captionsetup{font=small,labelfont=bf}
+\captionsetup[table]{position=top,skip=6pt}
+\captionsetup[figure]{position=bottom,skip=6pt}
+
+% 內文為 1.5 倍行高; 圖、表與演算法內改用單行間距, 避免表格過高
+\AtBeginEnvironment{table}{\linespread{1}\selectfont}
+\AtBeginEnvironment{figure}{\linespread{1}\selectfont}
+\AtBeginEnvironment{algorithm}{\linespread{1}\selectfont}
+
+% --- 交互參照 (cleveref 必須最後載入) -----------------------------------
+\usepackage[capitalise,noabbrev]{cleveref}
+\crefname{chapter}{Chapter}{Chapters}
+\crefname{appendix}{Appendix}{Appendices}
+\crefname{subappendix}{Appendix}{Appendices}
+\crefname{subsubappendix}{Appendix}{Appendices}
+\crefname{section}{Section}{Sections}
+\crefname{subsection}{Section}{Sections}
+\crefname{subsubsection}{Section}{Sections}
+\crefname{figure}{Figure}{Figures}
+\crefname{table}{Table}{Tables}
+\crefname{algorithm}{Algorithm}{Algorithms}
+\crefname{equation}{Eq.}{Eqs.}
+\creflabelformat{equation}{#2(#1)#3}

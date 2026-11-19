@@ -1,0 +1,203 @@
+% ─────────────────────────────────────────────────────────────────────────────
+% Chapter 3  Background and Motivation. 取自 CVPR 投稿版 sec/3_motivation.tex,
+% 並併入補充材料 sec/supp_reliability.tex (Section 3.3).
+% 數字由 paper/figures/make_recall_figure.py 與 results/diagnostics/vstar_selection/ 產生
+% (frozen v1.0 在 V* Bench 上的事後分析); 3.1 引用 tab_hr8k.
+% ─────────────────────────────────────────────────────────────────────────────
+\chapter{Background and Motivation}
+\label{sec:motivation}
+
+This chapter first explains where the cost of high-resolution inference comes from and why token pruning
+does not remove it (\cref{sec:prelim}). It then measures how reliably low-resolution attention can locate
+the regions a question asks about (\cref{sec:reliability,sec:reliability_supp}), and derives from these
+two observations the design requirements and the problem setting of \method (\cref{sec:design}).
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Where the Cost of High Resolution Comes From}
+\label{sec:prelim}
+
+We build on dynamic-resolution VLMs~\cite{internvl15},
+using InternVL3.5~\cite{internvl35} as an example.
+An image is resized into a grid of $N=cr\le N_{\max}$
+tiles of $448\times448$ pixels, with a global thumbnail
+appended when $N>1$. Each tile is independently encoded
+into $n=256$ visual tokens through pixel shuffle and an
+MLP projector. This independence is also supported by
+other tile-based VLMs, such as
+LLaVA-OneVision~\cite{llavaov}.
+The language model then processes
+$[\,\mathbf{x}_b;\mathbf{V}_1;\dots;
+\mathbf{V}_{N+1};\mathbf{x}_a\,]$,
+where $\mathbf{x}_b$ is the preceding text,
+$\mathbf{V}_t\in\mathbb{R}^{n\times d}$ represents
+tile $t$, and $\mathbf{x}_a$ contains the question
+and answer prefix. Vision encoding, language-model
+prefill, and KV-cache memory grow with $N$, while
+prefill attention can grow as $\mathcal{O}(N^2)$.
+An 8K image requires 188 tiles, producing
+approximately 48K visual tokens without a tile cap.
+
+\paragraph{Observation 1: Token pruning reduces the
+output size but not the cost of processing the input.}
+VisionZip~\cite{visionzip} and HiRED~\cite{hired}
+prune after vision encoding, while
+FastV~\cite{fastv}, SparseVLM~\cite{sparsevlm},
+and IF-Prune~\cite{ifprune} prune inside the
+language model. Consequently, every tile still
+passes through the vision encoder, and in-LLM
+pruning additionally processes all visual tokens
+in its early layers. On HR-Bench 8K with 188 tiles,
+in-LLM pruning retains only 3.2\% of the original
+48K tokens at $B=1536$, yet requires over 8\,GB
+of GPU memory and 3.2--7.0\,s to generate the
+first token (\cref{tab:hr8k}).
+Thus, reducing the final token count alone cannot
+eliminate the cost of processing high-resolution images.
+To avoid this overhead, irrelevant tiles must be
+identified before vision encoding.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{How Reliable Is Low-Resolution Attention?}
+\label{sec:reliability}
+
+Selecting tiles before encoding introduces another
+challenge: relevant regions must be identified from
+a representation that may not preserve their details.
+On V$^*$~Bench~\cite{vstar}, 80\% of target objects
+are smaller than one ViT patch in the global thumbnail.
+We therefore examine whether low-resolution attention
+can guide high-resolution tile selection.
+
+We use V$^*$~Bench, which provides target bounding
+boxes, and count a selection as correct when at least
+half of every target box lies within the selected tiles.
+We evaluate the coarse attention prior
+(\cref{sec:prior}) and high-resolution boundary
+scoring (\cref{sec:boundary}) using the frozen
+configuration (\cref{sec:impl}). No parameters
+were selected from this analysis.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.72\textwidth]{figures/fig_recall.pdf}
+  \caption[Reliability of low-resolution attention on V$^*$ Bench]{\textbf{Reliability of low-resolution attention}
+  on V$^*$~Bench ($B=1536$). Recall@$K$ is the
+  fraction of questions whose target is covered by
+  the top $K$ detail tiles. Swapped question uses
+  a question from another image of the same category.}
+  \label{fig:recall}
+\end{figure}
+
+\paragraph{Observation 2: Coarse attention provides
+useful question-aware guidance, but cannot reliably
+make the final selection.}
+Among a median of 24 candidate tiles, the coarse
+prior identifies the target within the top four
+on 67.0\% of questions, compared with 14.8\%
+for random selection and 8.9\% for spatially
+uniform selection (\cref{fig:recall}). Replacing
+the question with one from another image reduces
+recall to 44.0\%, a drop of 23.0 points
+(95\% CI [15.7, 30.9]). These results show that
+low-resolution attention contains useful
+question-dependent spatial information.
+
+However, the first-ranked tile alone covers the
+target on only 3.1\% of questions, indicating that
+the coarse prior is more useful for filtering
+candidates than making the final selection.
+High-resolution boundary scoring addresses this
+limitation by refining a small set of candidates
+near the selection cutoff. It increases target
+recall from 27.7\% to 69.1\% at $B=1024$ and
+from 67.0\% to 71.2\% at $B=1536$. Among
+previously missed targets that enter the scoring
+window, it recovers 64--90\%
+(\cref{tab:recall,tab:window}).
+These results motivate selective refinement
+rather than relying entirely on coarse attention.
+The corresponding task accuracy is evaluated
+in \cref{sec:main}.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Detailed Reliability Analysis}
+\label{sec:reliability_supp}
+
+This section gives the numbers behind \cref{sec:reliability} and examines the prior in more detail.
+All results are post-hoc analyses of the frozen configuration on V$^*$~Bench.
+
+\subsection{From the Prior to the Final Selection}
+\label{sec:reliability_window}
+
+\input{tables/tab_recall}
+\input{tables/tab_window}
+
+\cref{tab:recall,tab:window} give the numbers behind \cref{sec:reliability}. Little has to be found: of a median of
+24 detail tiles, one tile covers the target on 78.5\% of the questions, and two tiles on all of them. Boundary scoring
+recovers the targets that the prior alone would miss at 2.0 to 2.7 times the rate of random selection
+(\cref{tab:window}).
+
+\subsection{Recall at Every Budget}
+\label{sec:reliability_full}
+
+\input{tables/tab_recall_full}
+
+\cref{tab:recall_full} extends \cref{tab:recall} to all budgets with saved selections. Boundary scoring only
+reorders the tiles inside the window, so the two values coincide at every $K$ outside the window. The coverage
+view, and thus the prior, changes with the budget because $m=\lfloor K/2\rfloor$. Hits follow the definition of
+\cref{sec:reliability}. In this table, the top of the refined ranking consists of the directly kept tiles in
+prior order, followed by the window in the order of $q_t$ and the remaining tiles in prior order.
+
+\subsection{Why the Top of the Ranking Needs a Second Stage}
+\label{sec:reliability_top}
+
+At $B=1536$, the first-ranked tile of the prior is the same as with the neutral question ``Describe this
+image.'' on 90.6\% of the questions, and the same as with the swapped question on 91.6\%; the median
+correlation between the prior with the real and the neutral question is 0.93. This tile falls into the top
+quarter of the image on 63.4\% of the questions (62.3\%, 82.7\%, and 82.2\% at $B=1024$, $2048$, and $3072$), whereas
+the top quarter holds the center of a target on only 4.7\% of the questions. The dependence on the question
+therefore shows below the first rank, which is where the prior separates from the swapped-question prior
+in \cref{fig:recall}. We have not established the cause of this pattern, and we did not change the method in
+response to it.
+
+\subsection{Upper Bound of the Scorer}
+\label{sec:reliability_upper}
+
+If $q_t$ is computed for all detail tiles, its first-ranked tile covers the target on 56.5\% of the questions,
+and its top $k$ tiles on 84.8\%, against 71.2\% for the selection of \method at $B=1536$. This requires encoding
+every tile and thus gives up the bound on compute, so it serves only as a reference. The neutral question
+reaches a Recall@5 of 22.0\%, close to a center-first ranking (22.5\%), and the swapped question 49.2\%.
+
+\subsection{Target Size}
+\label{sec:reliability_size}
+
+Measured in the coverage tiles at $B=1536$, 63.4\% of the questions have a target whose short side is below one
+ViT patch (14\,px). Boundary scoring raises the hit rate from 59.5\% to 66.9\% on these questions, and from 77.1\%
+to 78.6\% on the others.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Design Motivation and Problem Formulation}
+\label{sec:design}
+
+The two observations lead to three design requirements.
+First, to avoid the cost identified in Observation 1,
+tile selection must occur before expensive vision
+encoding. Second, to preserve global context while
+identifying relevant regions, the VLM should use
+a compact image representation to guide selection
+without requiring another model. Third, because
+coarse attention cannot reliably make the final
+choice, a bounded number of high-resolution
+candidates should be examined to improve selection.
+
+\paragraph{Problem setting.}
+Given an image containing $N$ candidate detail tiles
+and a budget of $B$ visual tokens, equivalent to
+$K=\lfloor B/n\rfloor$ retained tiles, our objective
+is to preserve visual understanding while bounding
+neural computation and GPU memory independently
+of $N$. A bounded selection window may introduce
+additional processing, but the final KV cache must
+remain within the token budget. Candidate ranking
+may still depend on $N$; the resource bound applies
+to neural processing and retained GPU state.

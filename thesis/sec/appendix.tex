@@ -1,0 +1,232 @@
+% ─────────────────────────────────────────────────────────────────────────────
+% 附錄 Appendix. 由 Chapter 5 移出的參考資料:
+%   A. Baseline Implementation (原 5.2, CVPR supp_baselines)
+%   B. Hyperparameter Calibration Protocol (原 5.9, CVPR supp_calibration)
+%   C. Supplementary Tables (tab_downscale_delta, 原在 5.4)
+% ─────────────────────────────────────────────────────────────────────────────
+\appendix
+% 附錄的章標題顯示為 "Appendix A." (正文為 "Chapter 1.")
+\iftoggle{toc-use-cn}
+  {\titleformat{\chapter}{\normalfont\huge\bfseries}{附錄 \thechapter、}{0em}{}}
+  {\titleformat{\chapter}{\normalfont\huge\bfseries}{Appendix {\thechapter}.}{1em}{}}
+
+\chapter{Baseline Implementation}
+\label{sec:baselines}
+
+We ported each baseline to InternVL3.5 from its official code and kept the selection algorithm and official
+hyperparameters. All methods share the prompts, the tiling, the greedy decoding, and the measurement code. Budget
+$B$ always means the number of visual tokens left in the KV cache, so a method keeps $\min(B,\text{all tokens})$.
+The points below are the only decisions that the official code does not determine.
+
+\section{FastV}
+\label{sec:baseline_fastv}
+
+We follow the official in-place variant of FastV~\cite{fastv}: at layer 2, the attention of the last token ranks the visual tokens, the top
+$B$ are kept, and the sequence is actually shortened, with the original position ids retained. The official in-place
+code does not support a KV cache, so we added multi-token decoding with per-layer cache lengths. The pruning
+decision is unchanged.
+
+\section{SparseVLM}
+\label{sec:baseline_sparsevlm}
+
+We implement the rank-based removal of the SparseVLM paper~\cite{sparsevlm} at the official relative depths (layers 2, 6, and 15 of 32, scaled
+to the depth of the model). The paper publishes no value of $\lambda$, so for each benchmark and budget we search the
+smallest $\lambda$ for which the three stages alone reach between $B$ and $1.5B$ tokens, and use the median over 32
+images. This step uses only token counts, not answers; images that need no compression are excluded. Remaining
+excess tokens are clipped at the final stage. An image with at most $B$ tokens is not pruned ($\lambda=0$), as for
+all other methods; the official experiments use a fixed input that always exceeds the budget, so the official code has
+no such case.
+
+\section{VisionZip}
+\label{sec:baseline_visionzip}
+
+For VisionZip~\cite{visionzip}, dominant and contextual tokens are computed per tile in the feature layer of the vision encoder. The contextual
+share of 5/32 reproduces all pairs in the tables of the paper, and we apply it to other sizes as well. The official API
+takes the numbers per crop, so we split $B$ evenly over the tiles. InternVL merges $2\times2$ patches by pixel shuffle before the
+projector, so tokens are selected and merged after pixel shuffle and before the projector, averaging scores and keys in
+each group as in the official Qwen2.5-VL code. The CLS token serves only as the query, since InternVL drops it.
+
+\section{HiRED}
+\label{sec:baseline_hired}
+
+We follow the official code of HiRED~\cite{hired}, with the official $\alpha=0.5$. The thumbnail receives $\min(\lfloor\alpha B\rfloor,256)$
+tokens. The budget of each other tile is proportional to the number of top attention patches of the thumbnail that
+fall inside it, taken from the CLS attention of the first layer; here the official code counts patches, whereas
+Eq.~(1) of the paper sums the attention, and we keep the code, which produced the published numbers. Budgets are
+rounded down and capped at 256 tokens per tile, as in the official code, so a few tokens of the budget can remain
+unused. In each tile, the tokens with the highest CLS attention in the feature layer are kept in their original order.
+
+The following points are specific to InternVL. Scores of the $2\times2$ groups merged by pixel shuffle are averaged,
+and selection happens before the projector. The feature layer is the last layer, since InternVL uses the last layer as
+its output. Each tile has 1{,}024 patches instead of 576, so the official top 100 becomes the same fraction, 178
+patches. The tile grids do not always divide the patch grid evenly, so each patch is assigned to the tile that
+contains it, which is identical to the official code when they do. InternVL places the thumbnail last, and an image with a
+single tile has no thumbnail, so that tile receives the whole budget. The official budget is a fraction of the tokens,
+and we use the absolute $B$ as for all other methods.
+
+\section{IF-Prune}
+\label{sec:baseline_ifprune}
+
+For IF-Prune~\cite{ifprune}, we load the released guide model (InternVL2.5-1B with its LoRA and importance head) without retraining. It runs once on
+all tiles and the question, as in the official evaluation code, and the main model keeps the top $B$ tokens at layer
+2, which corresponds to a keep ratio of $B$ divided by the number of tokens. Prefill and decoding follow our FastV
+path. The official experiments use InternVL2 main models, so applying the guide to InternVL3.5 is an extrapolation of
+their cross-model result. Both models produce 256 tokens per tile in the same order. Memory and TTFT include the guide model.
+
+\chapter{Hyperparameter Calibration Protocol}
+\label{sec:calibration}
+
+Apart from the attention layers, all hyperparameters of \method were set on two held-out calibration sets.
+Apart from choosing those layers, the test sets were used only to report results and to diagnose errors;
+any change suggested by a diagnosis had to pass on the calibration sets first.
+
+\section{Calibration Sets and Metrics}
+\label{sec:calib_sets}
+
+\paragraph{Calibration sets.}
+\emph{InfoVQA train} consists of 600 questions sampled with a fixed seed from the train split (ANLS).
+\emph{MME-RW calib} is drawn from the full English MME-RealWorld (23,609 questions): we remove the questions of
+the Lite subset (1,787) and all other questions on its images (2,654), and sample 120 of the remaining 19,168
+questions from each of the five subtasks (accuracy, 600 questions). The result shares no questions and no images
+with the Lite test set. DocVQA has no train split with answers, so InfoVQA train also represents documents.
+
+\paragraph{Metrics.}
+Retention is the score divided by the uncompressed score on the same set (83.9 and 59.5). We report its average
+over the two sets and its worst value over six groups (InfoVQA and the five subtasks). TTFT is the median over 50
+images after one warm-up image, with one process per GPU. Comparisons use a paired bootstrap on the same questions
+with 2,000 resamples (4,000 in the candidate tests) at 95\% confidence.
+
+\section{Stage A: Coverage Fraction and Default Budget}
+\label{sec:calib_stageA}
+
+We swept $m\in\{1,K/4,K/2,3K/4,K\}$ with a provisional window. Using only the thumbnail ($m=1$) loses about 5
+points at every budget (\cref{tab:calib_m}), while $m/K$ from 0.5 to 1 forms a plateau whose differences are
+mostly not significant. Since the averages tie, we chose by stability: $m=K/2$ has the most stable worst-group
+retention (\cref{tab:calib_ret}). We set $B=1536$ as the default because retention saturates there (90\% at
+$B=1024$, 96\% at $B=1536$, no further gain at $B=2048$). Pure coverage ($m=K$) is about twice as fast and is
+reported as an ablation (\cref{sec:ablation}).
+
+\begin{table}[!htbp]
+  \centering
+  \caption[Calibration Stage A: coverage fraction]{\textbf{Stage A: coverage fraction.} Score averaged over the two calibration sets, per budget $B$.}
+  \label{tab:calib_m}
+  \small
+  \setlength{\tabcolsep}{7pt}
+  \begin{tabular}{l ccccc c}
+    \toprule
+    $m$ & 1024 & 1536 & 2048 & 2560 & 3072 & Mean \\
+    \midrule
+    $1$ & 57.9 & 61.2 & 63.9 & 65.2 & 68.4 & 63.3 \\
+    $K/2$ & 63.9 & 68.4 & 68.8 & 70.7 & 71.0 & \textbf{68.5} \\
+    $3K/4$ & 65.2 & 67.6 & 68.3 & 70.0 & 70.9 & 68.4 \\
+    $K$ & 63.5 & 68.8 & 69.1 & 70.1 & 71.8 & 68.6 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[!htbp]
+  \centering
+  \caption[Calibration Stage A: retention and TTFT per coverage fraction]{\textbf{Retention (\%) and TTFT (s)} for the three plausible coverage fractions, before the window was calibrated. Avg.: average over the two sets. Min: worst of the six groups.}
+  \label{tab:calib_ret}
+  \small
+  \setlength{\tabcolsep}{4.5pt}
+  \begin{adjustbox}{max width=\textwidth}
+  \begin{tabular}{l ccc ccc ccc}
+    \toprule
+    & \multicolumn{3}{c}{$m=K/2$} & \multicolumn{3}{c}{$m=3K/4$} & \multicolumn{3}{c}{$m=K$} \\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}
+    $B$ & Avg. & Min & TTFT & Avg. & Min & TTFT & Avg. & Min & TTFT \\
+    \midrule
+    1024 & 89.7 & 76 & 0.90 & 91.2 & 77 & 0.69 & 88.5 & 80 & 0.40 \\
+    1536 & 95.7 & 85 & 0.99 & 94.3 & 72 & 0.89 & 96.2 & 86 & 0.45 \\
+    2048 & 95.9 & 85 & 1.08 & 95.5 & 72 & 1.00 & 96.0 & 74 & 0.56 \\
+    2560 & 98.9 & 94 & 1.19 & 97.9 & 82 & 1.15 & 97.7 & 69 & 0.69 \\
+    3072 & 99.3 & 86 & 1.41 & 99.1 & 83 & 1.32 & 100.1 & 78 & 0.80 \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+\end{table}
+
+\section{Stage B: Scoring Window}
+\label{sec:calib_stageB}
+
+We fixed $m=\lfloor K/2\rfloor$ and swept $S\in\{0,S_0/2,S_0,1.5S_0,2S_0\}$, where $S_0$ is the provisional window
+(\cref{tab:calib_s}). Removing the window ($S=0$) is significantly worse on local-detail questions, \eg $-$10.8
+points [$-$18, $-$4] on Remote Sensing at $B=1024$ and $1536$. Larger windows bring no reliable gain and add TTFT.
+
+\begin{table}[!htbp]
+  \centering
+  \caption[Calibration Stage B: scoring window]{\textbf{Stage B: scoring window} with $m=\lfloor K/2\rfloor$. The adopted value of $S$ is in bold.}
+  \label{tab:calib_s}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{adjustbox}{max width=\textwidth}
+  \begin{tabular}{l c c c c}
+    \toprule
+    $B$ & $S$ & Avg.\ retention (\%) & Worst group (\%) & TTFT (s) \\
+    \midrule
+    1024 & 0 / \textbf{5} / 10 / 15 / 20 & 85.9 / \textbf{89.6} / 89.7 / 88.6 / 89.3 & 61.5 / \textbf{77.7} / 75.5 / 73.8 / 73.8 & 0.43 / \textbf{0.67} / 0.89 / 1.12 / 1.35 \\
+    1536 & 0 / \textbf{4} / 9 / 13 / 18 & 93.2 / \textbf{95.6} / 95.7 / 95.5 / 94.5 & 80.0 / \textbf{85.1} / 84.6 / 89.2 / 78.5 & 0.58 / \textbf{0.77} / 0.99 / 1.18 / 1.41 \\
+    2048 & 0 / \textbf{4} / 8 / 12 / 16 & 95.1 / \textbf{96.7} / 95.9 / 95.5 / 96.2 & 75.4 / \textbf{84.6} / 84.6 / 81.5 / 83.1 & 0.72 / \textbf{0.92} / 1.08 / 1.26 / 1.45 \\
+    2560 & 0 / \textbf{3} / 7 / 10 / 14 & 97.7 / \textbf{98.8} / 98.9 / 97.5 / 97.5 & 89.2 / \textbf{93.6} / 93.8 / 83.1 / 80.0 & 0.86 / \textbf{1.02} / 1.19 / 1.30 / 1.48 \\
+    3072 & 0 / \textbf{3} / 7 / 10 / 14 & 98.5 / \textbf{98.2} / 99.3 / 98.3 / 100.3 & 86.2 / \textbf{86.2} / 86.2 / 86.2 / 89.2 & 1.05 / \textbf{1.23} / 1.41 / 1.53 / 1.72 \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+\end{table}
+
+\section{Attention Layers}
+\label{sec:calib_layers}
+
+The layers $\mathcal{L}_p=\{21,\dots,28\}$ and $l_q=20$ were chosen on InfoVQA val before this protocol existed, and
+InfoVQA val is also a test set. They were not re-selected on the calibration sets. For the 4B and 14B models they are
+mapped by relative depth, by a rule fixed before those models were run.
+
+\section{Rejected Candidates}
+\label{sec:calib_rejected}
+
+Diagnosing errors on the test sets suggested the four changes in \cref{tab:calib_rej}. Before each test we fixed three
+criteria: average retention at most 0.5 points below the frozen configuration at every budget, a significant gain on the
+local-detail questions of MME-RW (Remote Sensing, Monitoring, Autonomous Driving; 360 questions), and at most
+0.3\,s of added TTFT at $B=1536$. None of the candidates passed its criteria, so we kept the configuration as frozen.
+
+\begin{table}[!htbp]
+  \centering
+  \caption[Calibration: rejected candidates]{\textbf{Rejected candidates.} All were tested with the criteria of \cref{sec:calib_rejected}, and each decision used only the calibration sets.}
+  \label{tab:calib_rej}
+  \small
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{>{\raggedright\arraybackslash}p{0.33\linewidth} >{\raggedright\arraybackslash}p{0.57\linewidth}}
+    \toprule
+    Candidate & Result on the calibration sets \\
+    \midrule
+    Window grows with the grid & No $f\in\{0.2,\dots,0.5\}$ passes all criteria; local-detail $\Delta$ at $f=0.2$: +0.67 [$-$0.44, +1.78] \\
+    Question-stem query, top-patch aggregation & Worse on local detail for all eight variants, \eg $-$3.33 for the stem query \\
+    Options sorted before scoring & Local detail $-$0.19 [$-$0.93, +0.46]; retention $-$0.56 at $B=1536$, misses the limit of $-$0.5 \\
+    Attention-head selection, question-free correction & Recall +4.2 on a synthetic set, but retention $-$1.60, $-$0.83, $-$0.85; local detail $-$2.22 [$-$4.35, $-$0.09] \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Deviations from the Pre-Registered Rules}
+\label{sec:calib_deviations}
+
+\begin{enumerate}
+  \item The rule for Stage B selected $S=\{5,13,4,3,14\}$: the smallest $S$ within one point of the best average and
+        worst-group retention. Each MME-RW group has only 120 questions, so the rule was driven by noise, and the
+        differences to $S_0/2$ are not significant. We therefore used $S_0/2$ at every budget.
+  \item The sweep of the growing window added $f=0.2$, since larger $f$ is very costly on MME-RW. The criteria did not change.
+  \item Sorted options were added after the results of the other query variants were known. The criteria did not change,
+        and the candidate was rejected.
+  \item An earlier configuration had its window table and coverage fraction tuned on test data. We discarded it and
+        recalibrated as described here.
+\end{enumerate}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\chapter{Supplementary Tables}
+\label{sec:supp_tables}
+
+\cref{tab:downscale_delta} gives the paired differences between \method and the two same-budget downscaling
+baselines of \cref{sec:downscale}, with 95\% paired bootstrap confidence intervals for every benchmark and budget.
+
+\input{tables/tab_downscale_delta}

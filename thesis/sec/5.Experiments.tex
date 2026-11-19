@@ -1,0 +1,266 @@
+% ─────────────────────────────────────────────────────────────────────────────
+% Chapter 5  Experiments. 取自 CVPR 投稿版 sec/5_experiments.tex, 並併入補充材料:
+%   supp_baselines (5.2), supp_downscale (5.4), supp_ttft (5.6), supp_scale (5.7),
+%   supp_analysis (5.8), supp_calibration (5.9).
+% 移到附錄 (sec/appendix.tex): Baseline Implementation (App. A), Hyperparameter Calibration (App. B),
+%   tab_downscale_delta (App. C).
+% 表格數字由 results/paper/build_paper_results.py 等產生 (與 CVPR 版 tables/ 相同).
+% ─────────────────────────────────────────────────────────────────────────────
+\chapter{Experiments}
+\label{sec:exp}
+
+Our central claim is that the memory and latency of \method do not grow with the input resolution,
+while its accuracy matches the strongest token-pruning methods.
+\cref{sec:setup} describes the setup.
+\cref{sec:main} reports accuracy and cost under token and memory budgets, and \cref{sec:downscale}
+compares \method with same-budget downscaling. \cref{sec:scaling,sec:supp_ttft} study memory and latency
+as the input resolution grows, \cref{sec:scale} repeats the evaluation at other model scales,
+\cref{sec:analysis} analyzes the results by question type, and \cref{sec:ablation} ablates the components
+of \method. The implementation of every baseline, the full hyperparameter calibration protocol, and
+supplementary tables are given in \cref{sec:baselines,sec:calibration,sec:supp_tables}.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Experimental Setup}
+\label{sec:setup}
+
+\paragraph{Models and benchmarks.}
+We evaluate on InternVL3.5-4B, -8B, and -14B~\cite{internvl35}, and use the 8B model unless stated
+otherwise. We cover three kinds of high-resolution inputs: documents (DocVQA val~\cite{docvqa}, 5,349
+questions; InfoVQA val~\cite{infovqa}, 2,801), real-world scenes (MME-RealWorld Lite~\cite{mmerealworld},
+1,919), and very high-resolution images with small targets (HR-Bench 4K and 8K~\cite{hrbench}, 800
+questions each; V$^*$ Bench~\cite{vstar}, 191). We report ANLS on DocVQA and InfoVQA, CircularEval
+accuracy on HR-Bench (a question counts only if all four option orders are answered correctly), and
+multiple-choice accuracy otherwise. All methods use greedy decoding and the same prompts, and start
+from the same official dynamic tiling with up to $N_{\max}=47$ tiles plus a thumbnail. Averages in
+\cref{tab:main} are over the first five benchmarks; HR-Bench 8K is used for the resolution study of
+\cref{sec:scaling}.
+
+\paragraph{Baselines.}
+We compare with FastV~\cite{fastv}, SparseVLM~\cite{sparsevlm}, VisionZip~\cite{visionzip}, HiRED~\cite{hired}, and
+IF-Prune~\cite{ifprune}, ported to InternVL3.5 from the official code with the official
+hyperparameters: FastV and IF-Prune prune at layer 2, IF-Prune uses the released InternVL2.5-1B guide
+model, SparseVLM prunes at the official relative depths with its pruning rate calibrated per budget,
+VisionZip keeps dominant and contextual tokens in each tile, and HiRED splits the budget over the tiles by
+the CLS attention of the thumbnail. For all methods, the budget $B$ is the
+number of visual tokens left in the KV cache. We also compare with two same-budget downscaling baselines
+(\cref{sec:downscale}). Implementation details are in \cref{sec:baselines}.
+
+\paragraph{Efficiency measurement.}
+All measurements use one NVIDIA A6000 (48\,GB), bfloat16, and batch size 1. TTFT is the wall-clock time
+to the first generated token, including the vision encoder and any scoring or guide model, and we report
+the median over 50 images per benchmark after one warm-up image. Memory is the peak
+allocated GPU memory minus the model weights; for IF-Prune it includes the guide model. FLOPs count the
+vision encoder and the prefill up to the first token.
+
+\paragraph{Protocol.}
+All \method hyperparameters are fixed on held-out calibration data (\cref{sec:impl}), except for the
+attention layers, which were chosen in preliminary experiments and are disclosed in
+\cref{sec:calibration}; no test set is used for any other choice. We test differences with a paired
+bootstrap over questions (or CircularEval groups) at 95\% confidence.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Accuracy under a Memory Budget}
+\label{sec:main}
+
+\input{tables/tab_main}
+\input{tables/tab_memcap}
+
+\subsection{Accuracy under Memory Constraints}
+\label{sec:main_memcap}
+
+\method achieves the highest average accuracy under every evaluated memory limit (\cref{tab:memcap}).
+Within 1\,GB of additional GPU memory, it retains 99.3\% of uncompressed performance, versus 86.1\% and
+89.2\% for VisionZip and HiRED; FastV, SparseVLM, and IF-Prune cannot meet this limit. At equal token
+budgets (\cref{tab:main}), \method retains 95.0\% at $B=1536$, comparable to IF-Prune (94.9\%) and higher
+than the other pruning baselines. It uses 5.0$\times$ less additional memory than uncompressed inference
+and is 1.6$\times$ faster than IF-Prune. At approximately 1.2\,s TTFT, \method reaches 99.3\% retention,
+versus 94.9\% for IF-Prune at a similar latency (\cref{fig:pareto}).
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.75\textwidth]{figures/fig_pareto.pdf}
+  \caption[Accuracy--cost trade-off on InternVL3.5-8B]{\textbf{Accuracy--cost trade-off} on InternVL3.5-8B across five benchmarks and five token
+  budgets. The star marks the default budget. \method provides a favorable accuracy--memory--latency
+  trade-off.}
+  \label{fig:pareto}
+\end{figure}
+
+\subsection{Accuracy across Visual Tasks}
+\label{sec:main_tasks}
+
+On InfoVQA, \method significantly outperforms all pruning baselines by 2.1--4.3 points from $B=1536$
+upward. On MME-RealWorld, it exceeds uncompressed inference by 1.9 points at $B=3072$. On HR-Bench and
+V$^*$~Bench, it remains within a few points of the strongest baselines, without statistically significant
+differences. On V$^*$~Bench, \method achieves 88.2\% accuracy when selected tiles cover the target, but
+only 50.9\% otherwise (\cref{sec:analysis}). This highlights the importance of accurate region selection
+for fine-grained visual understanding.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Comparison with Same-Budget Downscaling}
+\label{sec:downscale}
+\label{sec:supp_downscale}
+
+A simpler way to stay within a token budget is to downscale the whole image. We therefore compare \method
+against two downscaling alternatives that spend the same budget: official tiling capped at $K=B/256$ tiles
+(Low-Res) and allocating the entire budget to coverage tiles (Low-Res-Fill).
+
+\input{tables/tab_downscale}
+\input{tables/tab_downscale_full}
+
+\paragraph{Baselines.}
+Both baselines use InternVL3.5-8B with the prompts, decoding, and evaluation of \cref{sec:setup}, on the full test
+sets, at $B\in\{1536,2560,3072\}$ with $K=B/256$. \emph{Low-Res} is the official dynamic tiling with the tile cap
+set to $K$ and the thumbnail added as usual, and no compression afterwards. It is the standard way to run InternVL
+at a lower resolution, but the official aspect-ratio grid often cannot use all $K$ tiles, so it uses fewer visual
+tokens than the budget on average (\cref{tab:downscale_full}). At $B=2560$, the grid plus thumbnail exceeds the
+budget by one tile on 41 of 11{,}860 questions. \emph{Low-Res-Fill} is \method with $m=K$: the whole budget goes to
+coverage tiles of the downscaled image, no detail tile is selected, and it uses exactly $B$ visual tokens. It is
+the coverage-only variant of \cref{tab:ablation}, evaluated on the test sets.
+
+\paragraph{Preserving visual details under a fixed budget.}
+At $B=\{1536,2560,3072\}$,
+\method retains 95.0\%/\allowbreak 97.6\%/\allowbreak 99.3\% of uncompressed performance, versus 91.7\%/\allowbreak 94.1\%/\allowbreak 96.2\% for
+Low-Res-Fill (\cref{tab:downscale}). On three small-object benchmarks, the gap increases to
+91.9\%/\allowbreak 93.8\%/\allowbreak 95.5\% versus 82.6\%/\allowbreak 86.6\%/\allowbreak 90.3\%. Across HR-Bench and V$^*$~Bench, \method leads in all
+nine comparisons by 2.5--8.0 raw points, significantly on HR-Bench 8K at $B=1536$. This confirms the
+benefit of selecting relevant high-resolution details over uniform downscaling. The benefit is
+task-dependent: at $B=1536$, Low-Res-Fill outperforms \method on DocVQA (89.8 vs. 87.0), highlighting the
+trade-off between global coverage and fine details.
+
+\paragraph{Paired differences.}
+\cref{tab:downscale_delta} in \cref{sec:supp_tables} gives the paired differences. \method is significantly better than Low-Res on InfoVQA,
+MME-RealWorld, and V$^*$ Bench at every budget, and on all six benchmarks at $B=1536$. Against Low-Res-Fill, it is
+ahead on all three small-object benchmarks at every budget, by 2.5 to 8.0 points, and significantly better on
+MME-RealWorld at every budget and on HR-Bench 8K at $B=1536$.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Resolution-Independent Memory and Latency}
+\label{sec:scaling}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.75\textwidth]{figures/fig_scaling.pdf}
+  \caption[Cost as the input resolution grows on HR-Bench 8K]{\textbf{Cost as the input resolution grows} (HR-Bench 8K, $B=1536$; the tile cap is raised so
+  that the same images split into 7 to 188 tiles). The legend gives the growth of peak memory per added
+  tile. \method stays flat in TTFT, memory, and requests per GPU, while every method that prunes inside
+  the language model degrades with $N$.}
+  \label{fig:scaling}
+\end{figure}
+
+\subsection{Memory and Latency}
+\label{sec:scaling_cost}
+
+To isolate the effect of resolution, we raise the tile cap on HR-Bench 8K so that the same images are
+split into 7 to 188 tiles, and measure cost at $B=1536$ (\cref{fig:scaling}). The peak memory of \method
+does not grow at all: it stays at 0.41\,GB from 7 to 188 tiles, because no stage of \method ever holds
+more than the budget. Every method that prunes inside the language model grows linearly with $N$, by
+32 to 43\,MB per added tile (68\,MB for the uncompressed model), and needs over 8\,GB at 188 tiles,
+20$\times$ more than \method. TTFT behaves the same way: \method stays at 0.7\,s, whereas FastV and
+IF-Prune become 4.5$\times$ and 10$\times$ slower than \method at 188 tiles, and the uncompressed model
+24$\times$ slower. VisionZip and HiRED also stay below 1\,GB, since they prune before the language model, but
+they still encode every tile, so their TTFT grows with $N$, and their accuracy is 23.5 and 17.0 points lower on average
+(\cref{tab:main}). \method is the only method whose memory and latency are both independent of the
+resolution. Beyond about 40 tiles, \method is the fastest of all methods, and its lead grows with
+$N$.
+
+\subsection{Requests per GPU}
+\label{sec:scaling_requests}
+
+Memory determines how many requests a GPU can serve. We measure this directly: on one A6000 (33\,GB free
+after the 8B weights), we prefill requests one after another, keep the KV cache of each, as if it were
+still decoding, and count the requests that complete before the GPU runs out of memory. \method holds 124
+requests at every resolution, from 7 to 188 tiles, whereas at 188 tiles FastV and IF-Prune hold 37--38,
+SparseVLM 20, and the uncompressed model 3: \method serves 3.3 to 6.2$\times$ more requests than pruning inside
+the language model and 41$\times$ more than the uncompressed model.
+
+\subsection{Accuracy at Higher Resolution}
+\label{sec:scaling_acc}
+
+\input{tables/tab_hr8k}
+
+\cref{tab:hr8k} reports accuracy at both resolutions. Splitting the image more finely at a fixed budget
+lowers accuracy for every method, and even for the uncompressed model (56.5 to 49.0). Among the
+compressed methods, \method has the best accuracy per unit cost: at 188 tiles it is 10$\times$ faster
+than IF-Prune and 6$\times$ faster than SparseVLM with 20$\times$ less memory, and it is more accurate
+than FastV (47.0 \vs 42.5) at 4.5$\times$ less TTFT and than HiRED (41.0) at 3.3$\times$ less TTFT. With a larger budget
+($B=2560$), \method matches the best compressed methods at 188 tiles (52.5) and exceeds the uncompressed
+model (49.0), which may suffer from the very long visual sequence.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{TTFT Breakdown}
+\label{sec:supp_ttft}
+
+\input{tables/tab_ttft}
+
+\cref{tab:ttft} splits the TTFT of \method into the stages of \cref{alg:foveatile}, measured as in
+\cref{sec:setup}. The two stages that exist only to select tiles, the prior pass and boundary scoring, take
+240 to 270\,ms at $B\le1536$ and 300 to 370\,ms at larger budgets. They replace the encoding and prefill
+of the tiles that are never selected.
+
+\paragraph{Budget.} The largest stage is the prefill of the selected tiles, which grows linearly with $B$
+(188 to 580\,ms). The prior pass grows with the $m=\lfloor K/2\rfloor$ coverage tiles it reads, and boundary
+scoring shrinks as the window $S$ narrows from 5 to 3. The text prefills before and after the image take
+about 40\,ms each at every budget.
+
+\paragraph{Resolution.} Raising the tile cap from 7 to 201 changes no stage by more than 10\,ms, and TTFT
+stays between 0.69 and 0.71\,s, as \cref{tab:complexity} predicts: every stage depends on $K$ and $S$ and
+none on $N$. The detail tiles that fall outside the directly kept set and the window are never encoded,
+so the vision encoder runs on the same number of tiles at every resolution. Without compression, TTFT grows
+from 1.4\,s at 25 tiles to 17.2\,s at 188 tiles, 24$\times$ the TTFT of \method.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Model Scale}
+\label{sec:scale}
+
+\input{tables/tab_scale}
+
+\cref{tab:scale} repeats the default setting on InternVL3.5-4B and \mbox{-14B}, using the hyperparameters
+calibrated on the 8B model; only the attention layers are mapped by relative depth. The results
+carry over without re-tuning. On all three models, \method is among the two most accurate methods
+(94.5\%, 95.0\%, and 95.2\%), well ahead of FastV (89.4 to 91.4), SparseVLM (84.5 to 85.5), HiRED (70.5 to 81.2), and
+VisionZip (59.0 to 76.8). The memory advantage holds at every scale: \method uses the least memory on all three models
+(0.37, 0.41, and 0.43\,GB), since its footprint is set by the budget and not by the input, whereas
+IF-Prune needs 2.70 to 3.27\,GB, about 7$\times$ more, and FastV and SparseVLM over 1\,GB. \method is
+also faster than IF-Prune on every model (2.1$\times$ on 4B, 1.3$\times$ on 14B), and on 4B it is the
+fastest of all methods (0.50\,s). On InfoVQA, \method remains the best method on every model, and on
+HR-Bench 4K it is the best on 4B and 14B.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Where \method Helps and Where It Fails}
+\label{sec:analysis}
+
+\input{tables/tab_analysis}
+
+\cref{tab:analysis} breaks down the high-resolution benchmarks by question type. On questions that
+involve several objects or the global arrangement of the scene (HR-Bench cross-instance, V$^*$ Bench
+relative position), \method is on par with or better than the baselines, \eg 43.0 \vs 37.0 for IF-Prune
+on HR-Bench 8K cross-instance. Its gap is concentrated on questions about a single small object
+(HR-Bench single-instance, V$^*$ Bench attributes).
+
+V$^*$ Bench provides target boxes, which tell us why. When the selected detail tiles cover the target
+(136 of 191 questions), \method answers 88.2\% correctly, on par with the best baseline and the
+uncompressed model (86.8\%), since the target is seen at native resolution without the distraction of
+the other tiles. When the target is missed, accuracy drops to 50.9\%. The misses come from the prior,
+not from boundary scoring: most missed targets are ranked outside the scoring window, while targets
+that enter the window are selected 72--94\% of the time, depending on the budget (\cref{tab:window}). The prior is computed
+on the coverage tiles, in which more than half of the V$^*$ targets are smaller than one ViT patch
+(14\,px), so a small budget can leave them out of the window (\cref{sec:reliability_size}). Methods
+that encode every tile do not have this failure mode, but pay $\mathcal{O}(N)$ for it.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Ablation Study}
+\label{sec:ablation}
+
+\input{tables/tab_ablation}
+
+\cref{tab:ablation} ablates the components of \method on the held-out calibration sets (\cref{sec:calib_sets}),
+averaged over five budgets. Using the thumbnail alone as coverage ($m=1$) loses 7.1 points on average, so giving
+the coverage tiles half of the budget is essential. Using only coverage tiles ($m=K$) gives the same average
+as \method at lower TTFT, but its worst task drops from 85.4\% to 77.5\% and the local-detail subtasks
+from 100.1\% to 95.8\%: detail tiles do not raise the average, they prevent failures on questions about
+small regions. On the test sets, the same variant trails \method by 3.1 to 3.5 points in average retention
+(Low-Res-Fill in \cref{tab:downscale}). Removing boundary scoring ($S=0$) costs 1.7 points on average, 6.9 on the worst task, and
+7.5 on local-detail questions, so ranking by the prior alone is not enough. Larger windows add TTFT
+without improving accuracy. Finally, replacing the question-aware prior with a random ranking, while
+keeping boundary scoring, costs 9.0 points on average and 14.8 on the worst task: which detail tiles reach
+the window matters most, and the attention of the VLM over the coverage tiles is what finds them.

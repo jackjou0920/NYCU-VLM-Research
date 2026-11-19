@@ -1,0 +1,33 @@
+\begin{center}
+    \large
+    \begin{singlespace}    
+        \textbf{\chineseTitle{}} \\[0.5cm]
+    \end{singlespace}
+
+    \begin{singlespace}    
+    學生：\studentCnName  \hspace{2.5cm}  指導教授：\advisorCnName \hspace{0.1cm} \\
+
+    \ifdefined\advisorCnNameB % 如果有共同指導教授
+        \hspace{9.6cm}  \advisorCnNameB ~ \\
+    \fi
+    \end{singlespace}
+
+    \vspace{0.5cm}
+
+    \begin{singlespace}
+        國立陽明交通大學\\
+        \NameofDepartmentInstituteCN\\[0.2cm]
+    \end{singlespace}
+
+    \textbf{摘\hspace{1cm}要} \\[0.5cm]
+
+\end{center}
+
+\normalsize 
+
+高解析度視覺語言模型（VLM）將影像切分為大量圖塊（tile），使視覺 token 主導推論的記憶體與延遲：以 InternVL3.5-8B 為例，一張 8K 影像約產生 48K 個視覺 token，一張 48\,GB 的 GPU 僅能容納三個這樣的請求。現有的 token 剪枝方法是在 token 計算完成後才將其捨棄，因此無法限制此成本。本論文提出免訓練的方法 FoveaTile，在編碼「之前」即決定要編碼哪些區域：模型對保留全域脈絡的低解析度覆蓋圖塊進行一次部分前向傳遞，依與問題的相關性為高解析度細節圖塊排序，並對選取邊界附近的少量候選圖塊重新評分，最後僅將選取的圖塊編碼並串流寫入 KV 快取，使記憶體與運算量由 token 預算而非輸入解析度決定。在 InternVL3.5 與五個高解析度基準測試上，FoveaTile 以少 5.0 倍的記憶體保留未壓縮模型 95.0\% 的準確率，且在每一種記憶體限制下皆最準確。在 HR-Bench 8K 上，輸入由 7 增加到 188 個圖塊時，其峰值記憶體始終維持 0.41\,GB，單張 GPU 可服務的請求數至少為語言模型內剪枝方法的 3.3 倍、未壓縮模型的 41 倍。
+
+\vspace{0.5cm}
+
+% 中文摘要及關鍵詞 5-7 個 
+\textbf{關鍵字：}視覺語言模型、高解析度影像理解、視覺 token 壓縮、KV 快取、高效推論、免訓練
