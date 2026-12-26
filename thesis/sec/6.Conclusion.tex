@@ -1,5 +1,6 @@
 % ─────────────────────────────────────────────────────────────────────────────
-% Chapter 6  Conclusion. 取自 CVPR 投稿版 sec/6_conclusion.tex.
+% Chapter 6  Conclusion. 以 CVPR 投稿版 sec/6_conclusion.tex 為基礎延伸;
+% 所有數字皆取自 Chapter 3--5 與附錄, 未加入新實驗結果.
 % ─────────────────────────────────────────────────────────────────────────────
 \chapter{Conclusion}
 \label{sec:conclusion}
@@ -12,22 +13,101 @@ and streamed into the KV cache. On InternVL3.5, \method keeps 95.0\% of the unco
 5.0$\times$ less memory and is the most accurate method under every memory limit. Its peak memory stays
 constant from 7 to 188 tiles, so one GPU serves 41$\times$ more requests than the uncompressed model.
 
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Summary of Findings}
+\label{sec:findings}
+
+\paragraph{Where the cost comes from.}
+The cost of high-resolution inference is set by the number of tiles that are processed, not by the number
+of tokens that are kept. Token pruning reduces the size of the final KV cache, but every tile still passes
+through the vision encoder, and in-LLM pruning also passes it through the early layers of the language
+model. On HR-Bench 8K with 188 tiles, in-LLM pruning keeps only 3.2\% of the visual tokens and still needs
+over 8\,GB of GPU memory (\cref{sec:prelim}). Bounding the cost therefore requires deciding what to
+encode before encoding it.
+
+\paragraph{What low-resolution attention can and cannot do.}
+The attention of the VLM over a low-resolution view carries question-dependent spatial information: the
+coarse prior places the target within the top four of a median of 24 tiles on 67.0\% of V$^*$~Bench
+questions, against 14.8\% for random selection, and a question from another image lowers this to 44.0\%
+(\cref{sec:reliability}). The same prior is not reliable at the top of its ranking, where its first tile
+covers the target on only 3.1\% of the questions. A small second stage that re-scores the candidates near
+the cutoff at high resolution resolves much of this gap, raising recall from 27.7\% to 69.1\% at $B=1024$.
+Coarse attention is thus best used to filter candidates, and fine attention to make the final choice.
+
+\paragraph{Bounded cost at competitive accuracy.}
+Because every neural stage of \method depends only on the budget $K$ and the window $S$
+(\cref{tab:complexity}), its peak memory and TTFT stay flat as the input grows from 7 to 188 tiles
+(\cref{sec:scaling,sec:supp_ttft}), while every method that prunes inside the language model grows
+linearly with the number of tiles. At equal token budgets, its accuracy matches the strongest pruning
+baseline on average (\cref{tab:main}); under a fixed memory limit, it is the most accurate method
+(\cref{tab:memcap}). The results carry over to the 4B and 14B models with the hyperparameters calibrated on
+the 8B model (\cref{sec:scale}).
+
+\paragraph{Both scales are needed.}
+The ablations (\cref{sec:ablation}) and the downscaling comparison (\cref{sec:downscale}) show that the
+two scales play different roles. Coverage tiles carry most of the average accuracy: using only the
+thumbnail loses 7.1 points. Detail tiles do not raise the average on the calibration sets, but they
+prevent failures on questions about small regions, and on the test sets \method outperforms spending the
+whole budget on a downscaled image on every small-object benchmark. The question-aware prior is the most
+important single component: replacing it with a random ranking costs 9.0 points on average.
+
+% ─────────────────────────────────────────────────────────────────────────────
 \section{Limitations}
 \label{sec:limitations}
 
-\method requires independently encoded image tiles, as
-in InternVL3.5 and LLaVA-OneVision~\cite{llavaov},
-but is evaluated only on InternVL3.5. It does not
-directly support native-resolution encoders with
-cross-region attention~\cite{qwen2vl}.
+\method requires independently encoded image tiles, as in InternVL3.5 and LLaVA-OneVision~\cite{llavaov},
+but is evaluated only on InternVL3.5. It does not directly support native-resolution encoders with
+cross-region attention~\cite{qwen2vl}, since encoding only the selected regions would change the input
+those encoders were trained on. Its selection errors come mostly from the prior, not from boundary scoring:
+on V$^*$~Bench, \method answers 88.2\% of the questions correctly when its detail tiles cover the target,
+but 50.9\% when they do not (\cref{sec:analysis}). In the coverage tiles, more than half of these targets
+are smaller than one ViT patch, so a small budget can rank them outside the scoring window, where boundary
+scoring cannot recover them; methods that encode every tile avoid this failure, at a cost that grows with
+the input. In addition, the budget, the coverage fraction, and the window are fixed per budget and do not
+adapt to the question or the image, although the best split between global coverage and fine detail is
+task-dependent: at $B=1536$, spending the whole budget on coverage tiles is more accurate on DocVQA
+(89.8 \vs 87.0), whereas detail tiles matter most for small objects (\cref{sec:downscale}). Finally, the
+attention layers were chosen on InfoVQA val, which is also a test set, before the calibration protocol
+existed (\cref{sec:calib_layers}), and all efficiency measurements use a single GPU and batch size 1, with
+the requests-per-GPU experiment keeping the KV cache of each request rather than running a full serving
+system with batching and scheduling.
 
+% ─────────────────────────────────────────────────────────────────────────────
 \section{Future Work}
 \label{sec:future}
 
-Future work includes improving prior recall for small objects,
-evaluating other VLMs, and extending to
-native-resolution encoders and video.
+\paragraph{Improving the prior for small objects.}
+The largest source of error is the recall of the prior for targets that are smaller than one patch in the
+coverage view. The scorer itself leaves room for improvement: when $q_t$ is computed for every detail tile,
+its top tiles cover the target on 84.8\% of the questions, against 71.2\% for the selection of \method at
+$B=1536$ (\cref{sec:reliability_upper}). Closing part of this gap without encoding every tile is a natural
+next step, for example with a coarse-to-fine hierarchy that refines only the most promising regions at an
+intermediate resolution, or with a window that widens when the scores near the cutoff are close.
+Understanding why the first rank of the prior is largely question-independent may also lead to a more
+reliable prior.
 
+\paragraph{Adapting the budget to the question.}
+Since the best split between coverage and detail differs across tasks, the budget, the coverage fraction,
+or the window could be chosen per question, for example from the type of question, the size of the image,
+or the distribution of the prior scores. Because the cost of \method is set entirely by these quantities,
+an adaptive policy would also give a direct control over the accuracy--cost trade-off of each request.
+Finding a signal that predicts the best setting reliably remains an open problem.
+
+\paragraph{Combining with token pruning.}
+\method decides which tiles to encode, while token pruning decides which tokens to keep. The two are
+complementary: pruning methods such as FastV~\cite{fastv} or IF-Prune~\cite{ifprune} could be applied to
+the selected tiles only, so that their cost no longer grows with the input resolution, and the freed
+budget could be spent on more detail tiles.
+
+\paragraph{Other architectures and modalities.}
+\method can be applied to other tile-based VLMs such as LLaVA-OneVision~\cite{llavaov}, which encode each
+crop separately and add a downscaled base image. Extending it to native-resolution encoders~\cite{qwen2vl}
+would require encoding a subset of regions without changing the input distribution of the encoder, for
+example with windowed attention. Video and multi-image inputs share the same structure as tiles: a
+low-resolution pass over all frames could select the frames and regions that are worth encoding at full
+resolution, which would bound memory independently of the video length.
+
+% ─────────────────────────────────────────────────────────────────────────────
 \section*{Statement on the Use of AI Tools}
 \addcontentsline{toc}{section}{Statement on the Use of AI Tools}
 

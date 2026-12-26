@@ -1,36 +1,45 @@
+% =====================================================================
+% 封面 (依系所提供的新範例 封面.docx 排版)
+%   版面: 上 3cm, 下 2.5cm, 左右 3cm (在 main.tex 以 \newgeometry 設定)
+%   中文: 標楷體 (TW-Kai), 英文: Times New Roman
+%   \fontsize{字級}{行距}: 單行間距 ≈ 1.17 倍字級, 1.5 倍行高 ≈ 1.75 倍字級
+%   本頁先以 \linespread{1} 取消內文的 1.5 倍行高, 再逐行指定行距
+% =====================================================================
 \begin{titlepage}
+  \linespread{1}\selectfont
+  \centering
 
-  \begin{center}
-    \vspace{0.6cm}
-    \fontsize{18}{22}\selectfont{國立陽明交通大學} \\
-    \fontsize{18}{22}\selectfont{\NameofDepartmentInstituteCN} \\  
-    \fontsize{18}{22}\selectfont{\iftoggle{iamphd}{博士論文}{碩士論文}}\\ 
+  % 校名 / 系所 / 學位論文別 (18pt, 1.5 倍行高)
+  \fontsize{18}{31.5}\selectfont
+  國立陽明交通大學\par
+  \NameofDepartmentInstituteCN\par
+  \iftoggle{iamphd}{博\hspace{1em}士\hspace{1em}論\hspace{1em}文}{碩\hspace{1em}士\hspace{1em}論\hspace{1em}文}\par
+  \vspace{31.5pt}% 空一行 (18pt, 1.5 倍行高)
 
-    \vspace{1cm}
-    
-\fontsize{14}{17}\selectfont{\NameofDepartmentInstituteEN} \\
-\fontsize{16}{19}\selectfont{National Yang Ming Chiao Tung University} \\ 
-\fontsize{16}{19}\selectfont{\iftoggle{iamphd}{Doctoral Dissertation}{Master's Thesis}} \\ 
+  % 英文系所 (14pt) / 校名 (16pt) / 學位論文別 (16pt), 1.5 倍行高
+  {\fontsize{14}{24.5}\selectfont \NameofDepartmentInstituteEN\par}
+  {\fontsize{16}{28}\selectfont National Yang Ming Chiao Tung University\par}
+  {\fontsize{16}{28}\selectfont \iftoggle{iamphd}{Doctoral Dissertation}{Master Thesis}\par}
+  \vspace{21pt}% 空一行 (18pt, 單行間距)
 
-    \vspace{3.1cm}  
-    \fontsize{18}{22}\selectfont \chineseTitle \\
-    \fontsize{18}{22}\selectfont \englishTitle \\
-    \vspace{3.1cm}
+  % 論文中英文題目 (18pt, 1.5 倍行高)
+  \fontsize{18}{31.5}\selectfont
+  \chineseTitle\par
+  \englishTitle\par
+  \vspace{42pt}% 空兩行 (18pt, 單行間距)
 
-    \begin{tabular}{@{\hspace{1em}} c l}
-    研\hspace{9pt}究\hspace{9pt}生： & {\studentCnName}  (\studentEnNameA)  \\
-    指導教授： & {\advisorCnName} (\advisorEnNamex)  \\
-    \ifdefined\advisorCnNameB % 如果有共同指導教授
-      & {\advisorCnNameB} (\advisorEnNameBx)
-    \fi
-   
-    \end{tabular}
-   
-    \vspace{\fill}
-    
-    \fontsize{18}{22}\selectfont \ThesisDateTW \\
-    \fontsize{18}{22}\selectfont \ThesisDate
-    
-  \end{center}
+  % 研究生 / 指導教授 (18pt, 1.5 倍行高, 靠左並縮排 3cm)
+  \raggedright
+  \hspace*{3cm}研究生：\studentCnName（\studentEnNameA）\par
+  \hspace*{3cm}指導教授：\advisorCnName（\advisorEnNamex）\par
+  \ifdefined\advisorCnNameB % 如果有共同指導教授
+    \hspace*{3cm}\phantom{指導教授：}\advisorCnNameB（\advisorEnNameBx）\par
+  \fi
+  \vspace{63pt}% 空三行 (18pt, 單行間距)
+
+  % 日期 (18pt, 1.5 倍行高)
+  \centering
+  \ThesisDateTW\par
+  \ThesisDate\par
 
 \end{titlepage}

@@ -10,61 +10,57 @@
     }
 }
 
-
+% =====================================================================
+% 書名頁 (依系所提供的新範例 書名頁.docx 排版)
+%   版面: 上下 2.5cm, 左 3cm, 右 2cm (與內文相同, 不需 \newgeometry)
+%   中文: 標楷體 (TW-Kai), 英文: Times New Roman
+%   \fontsize{字級}{行距}: 單行間距 ≈ 1.17 倍字級, 1.5 倍行高 ≈ 1.75 倍字級
+% =====================================================================
 \begin{titlepage}
-  \begin{center}
+  \linespread{1}\selectfont
+  \centering
 
+  % 論文中英文題目 (18pt, 1.5 倍行高)
+  {\fontsize{18}{31.5}\selectfont
+  \chineseTitle\par
+  \englishTitle\par}
+  \vspace{16.5pt}% 空一行 (14pt, 單行間距)
 
-% 如果論文標題太長的話, 可以修改下面的標題字型大小
-% 預設是LARGE, 可以換成其他比較小的語法
-% 大小依序為: LARGE > Large > large > normalsize
-    \begin{minipage}[t][3cm][t]{\textwidth}
-        \centering \large \chineseTitle \\
-        \centering \large \englishTitle \\
-    \end{minipage}
-  
-    \fontsize{14}{14}\selectfont{
-    \begin{tabular}{r l c r l}
-    研\hspace{7pt}究\hspace{7pt}生： & \studentCnName & \hspace{0.6cm} & Student： & \studentEnName \\
-    指導教授： & \advisorCnName & \hspace{0.6cm} & Advisor： & \advisorEnName \\
-    \ifdefined\advisorCnNameB % 如果有共同指導教授
-      & \advisorCnNameB ~ & & & \advisorEnNameB
-    \fi
-    \end{tabular}
-    }
-    
-    \vspace{2.5cm}
+  % 研究生 / 指導教授 (14pt, 單行間距; 標籤分散對齊成 7 字寬, 冒號上下對齊; 英文欄位對齊在 9cm 處; 原範例定位點 10.75cm 會使 Advisor 一行換行)
+  {\fontsize{14}{16.5}\selectfont\raggedright
+  \makebox[9cm][l]{\makebox[7em][s]{研\hfill 究\hfill 生}：\studentCnName}Student：\studentEnName\par
+  \makebox[9cm][l]{\makebox[7em][s]{指\hfill 導\hfill 教\hfill 授}：\advisorCnName 博士}Advisor：Dr.~\advisorEnName\par
+  \ifdefined\advisorCnNameB % 如果有共同指導教授
+    \makebox[9cm][l]{\hspace*{7em}\phantom{：}\advisorCnNameB 博士}\phantom{Advisor：}Dr.~\advisorEnNameB\par
+  \fi}
 
-    \fontsize{14}{17}\selectfont{國立陽明交通大學} ~\\
-    \fontsize{14}{17}\selectfont{\NameofDepartmentInstituteCN} ~\\  
-    \fontsize{14}{17}\selectfont{\iftoggle{iamphd}{博士論文}{碩士論文}} ~\\     
+  % 校名 / 系所 / 學位論文別 (14pt, 1.5 倍行高, 段前 2 行)
+  \vspace{1.27cm}
+  {\fontsize{14}{24.5}\selectfont
+  國立陽明交通大學\par
+  \NameofDepartmentInstituteCN\par
+  \iftoggle{iamphd}{博士論文}{碩士論文}\par}
 
+  % 英文說明 (14pt, 單行間距, 段前 2 行)
+  \vspace{1.27cm}
+  {\fontsize{14}{16.5}\selectfont
+  A \iftoggle{iamphd}{Dissertation}{Thesis}\par
+  Submitted to \NameofDepartmentInstituteEN\par
+  \NameofCollegeEN\par
+  National Yang Ming Chiao Tung University\par
+  in Partial Fulfillment of the Requirements\par
+  for the Degree of\par
+  \NameofDegree\par
+  \ifdefined\ResearchTopic
+    in\par
+    \ResearchTopic\par
+  \fi
 
+  % 日期 (14pt, 單行間距, 段前 5 行)
+  \vspace{3.18cm}
+  \ThesisDate\par
+  Taiwan, Republic of China\par
+  \vspace{0.635cm}% 段前 1 行
+  \ThesisDateTW\par}
 
-    \vspace{1.8cm}
-
-    \fontsize{14}{14}\selectfont{
-    A \iftoggle{iamphd}{Dissertation}{Thesis} ~\\
-    Submitted to \NameofDepartmentInstituteEN \\
-    \NameofCollegeEN \\
-    National Yang Ming Chiao Tung University \\
-    in Partial Fulfillment of the Requirements \\
-    for the Degree of \\
-    \NameofDegree \\
-    \ifdefined\ResearchTopic
-      in \\ \ResearchTopic
-    \fi
-    }
-    
-    \vspace{\fill}
-
-    \ThesisDate \\
-    Taiwan, Republic of China \\
-    ~ \\
-
-    \fontsize{18}{22}\selectfont  \ThesisDateTW
-
-
-  \end{center}
 \end{titlepage}
-

@@ -40,7 +40,7 @@
 
 % 論文日期要填口試的月份，不是論文實際繳交的月份
 \newcommand{\ThesisDate}{December 2026}           
-\newcommand{\ThesisDateTW}{中華民國~ 一一五年十二月} 
+\newcommand{\ThesisDateTW}{中華民國一一五年十二月} % 新範例: 年月之間不留空白
 
 
 % [書名頁] 可參考教務處的 學位授予名稱 寫法
@@ -51,10 +51,10 @@
 % 下面變數跟表格使用一樣的名稱, 後綴的CN與EN表示中英文
 \newcommand{\NameofCollegeCN}{資訊學院} % 這個其實沒用到, 不過為了一致還是放進來
 \newcommand{\NameofCollegeEN}{College of Computer Science}
-\newcommand{\NameofDepartmentInstituteCN}{資訊學院碩士在職專班} % 系所名稱, 請看下方[說明1]
+\newcommand{\NameofDepartmentInstituteCN}{資訊學院\hspace{0.5em}資訊學程} % 系所名稱 (學院與學程間留半格), 請看下方[說明1]
 \newcommand{\NameofDepartmentInstituteEN}{Degree Program of Computer Science}
 \newcommand{\NameofDegree}{Master of Science} % 學位名稱, 常見的是Master of Science, 不同系所採用不同寫法, 記得查學校的資料.
-\newcommand{\ResearchTopic}{Computer Science} % 研究領域, 請看下方[說明2]
+\newcommand{\ResearchTopic}{Computer Science} % 組別名稱 (書名頁 in 之後), 請看下方[說明2]
 
 % [說明1]
 % 這邊需要填寫 XX系 or OO所 的名稱
@@ -84,10 +84,11 @@
 \begin{document}
 
 % ====================================================
-\newgeometry{top=3cm,bottom=3cm,left=3cm,right=3cm}
+\newgeometry{top=3cm,bottom=2.5cm,left=3cm,right=3cm} % 封面: 上 3cm, 下 2.5cm, 左右 3cm (新範例)
 
 % 1. 第一頁的封面, 系所資訊使用變數代入
 \input{covers/front_var.tex}        % 論文的封面
+\restoregeometry % 書名頁: 上下 2.5cm, 左 3cm, 右 2cm, 與內文相同 (新範例)
 
 % 2. 第二頁的書名頁, 系所&日期使用變數代入
 % 目前的浮水印剛好可以把校名&相關資訊包在裡面

@@ -1,50 +1,258 @@
 % ─────────────────────────────────────────────────────────────────────────────
-% Chapter 2  Related Work. 取自 CVPR 投稿版 sec/2_related.tex (每個 \paragraph 改為 \section).
+% Chapter 2  Related Work. 以 CVPR 投稿版 sec/2_related.tex 為基礎擴充;
+% 五個比較方法 (FastV, SparseVLM, VisionZip, HiRED, IF-Prune) 各有獨立說明 (2.2),
+% 2.5 以表格整理各類方法的定位. 方法敘述皆為改寫, 未沿用原論文文句.
 % ─────────────────────────────────────────────────────────────────────────────
 \chapter{Related Work}
 \label{sec:related}
 
-This chapter reviews the four lines of work that \method builds on or departs from: how VLMs reach high
-resolution, how visual tokens are compressed, how the KV cache of language models is compressed, and
-how zoom-in methods search for relevant regions.
+This chapter reviews the lines of work that \method builds on or departs from. \cref{sec:related_hr}
+describes how VLMs reach high input resolution and why their cost grows with it.
+\cref{sec:related_token} reviews training-free visual token compression, including the five methods that
+serve as baselines in \cref{sec:exp}. \cref{sec:related_kv} covers KV-cache compression for language
+models, and \cref{sec:related_zoom} covers zoom-in and visual search methods together with the foveated
+models that inspire our design. \cref{sec:related_summary} summarizes where each family makes its
+selection and what that implies for cost.
 
+% ─────────────────────────────────────────────────────────────────────────────
 \section{High-Resolution VLMs}
 \label{sec:related_hr}
 
-Most open VLMs reach near-native resolution by dynamic tiling: the image is split into fixed-size crops
-that are encoded independently and appended with a downscaled global
-view~\cite{monkey,llavauhd,llavanext,internvl15,llavaov,internvl35}; others encode the image at its native
-resolution directly~\cite{qwen2vl}. Either way, the number of visual tokens grows with the image area.
+Early VLMs fed the language model a single image at the fixed input size of the vision encoder, typically
+a few hundred pixels per side. At this size, small objects and dense text fall below the resolution of a
+single patch, which limits tasks such as document understanding and fine-grained recognition. Two
+strategies have since been adopted to raise the input resolution.
 
+\paragraph{Dynamic tiling.}
+Most open VLMs keep the pretrained vision encoder at its native input size and instead cut a large image
+into several crops of that size, each of which is encoded on its own. Monkey~\cite{monkey} splits the image
+into a grid of windows of the encoder's input size, encodes them with one shared encoder equipped with
+window-specific lightweight adapters, and additionally encodes a resized copy of the whole image as a global
+view.
+LLaVA-UHD~\cite{llavauhd} divides the image into slices whose number and shape follow the resolution and
+aspect ratio of the input, compresses the tokens of each slice, and adds a layout scheme so that the
+language model can tell where each slice lies. LLaVA-NeXT~\cite{llavanext} splits the image according to one of a small set of predefined
+grid configurations and encodes each grid cell. LLaVA-OneVision~\cite{llavaov} raises the maximum number
+of crops for single images, encodes each crop separately, and feeds a resized base image of the whole
+scene alongside the crops; for multi-image and video inputs it uses only base-resolution images. The InternVL series~\cite{internvl15,internvl35}, which we build on, chooses
+among a predefined set of aspect ratios, resizes the image to the closest grid of $448\times448$ tiles, and
+appends a thumbnail of the whole image. After the vision encoder, a pixel-shuffle step merges neighboring
+patches so that each tile contributes 256 tokens to the language model (\cref{sec:prelim}).
+
+\paragraph{Native-resolution encoding.}
+A second strategy changes the encoder itself so that it accepts images of arbitrary size.
+Qwen2-VL~\cite{qwen2vl} turns an image of any resolution into a variable number of patches, encodes them
+together as one sequence instead of as separate crops, and uses a multimodal rotary position embedding to
+retain their two-dimensional layout; after the encoder, each group of $2\times2$ adjacent tokens is
+compressed into one by a small MLP.
+
+\paragraph{Cost of resolution.}
+In both strategies, the number of visual tokens grows roughly in proportion to the image area. A
+high-resolution input can therefore produce tens of thousands of tokens, which dominate the time and
+memory of the vision encoder, of the language-model prefill, and of the KV cache. Dynamic tiling has one
+property that \method relies on: each crop is encoded independently of the others, so the encoder can be
+run on any subset of them without changing what it produces for that subset. Native-resolution encoders
+lack this property, because every patch attends to every other patch.
+
+% ─────────────────────────────────────────────────────────────────────────────
 \section{Visual Token Compression}
 \label{sec:related_token}
 
-Training-free methods reduce visual tokens either after the vision encoder, using its attention or
-token similarity~\cite{tome,prumerge,visionzip}, or inside the language model, guided by text-to-image
-attention~\cite{fastv,pdrop,sparsevlm} or information flow~\cite{ifprune}. For tiled high-resolution
-inputs, the global view can also distribute the token budget over the crops~\cite{hired,globalcom2}.
-All of them select among tokens that have already been computed (\cref{sec:prelim}). \method
-selects before the vision encoder and keeps whole tiles rather than scattered tokens, which preserves the
-spatial layout of text and small objects.
+Visual tokens are highly redundant, and many training-free methods discard or merge them to speed up
+inference. They differ mainly in \emph{where} the decision is made and \emph{which signal} it relies on.
+We group them into three families: methods that act inside or right after the vision encoder, methods that
+act inside the language model, and methods designed for tiled high-resolution inputs. Five of them are the
+baselines of \cref{sec:exp}, and their adaptation to InternVL3.5 is detailed in \cref{sec:baselines}.
 
+\subsection{Compression in or after the Vision Encoder}
+\label{sec:related_token_vit}
+
+Token Merging (ToMe)~\cite{tome} speeds up a vision transformer by matching similar tokens inside each
+block and merging the matched tokens into their weighted average, so that the sequence becomes shorter as
+it moves through the network. LLaVA-PruMerge~\cite{prumerge} observes that the attention between the class token and the patch
+tokens of the encoder is concentrated on a few patches; it keeps the patches whose attention is an outlier,
+so that the number of kept tokens adapts to each image, and folds the information of the discarded patches
+into the kept ones according to key similarity.
+
+\paragraph{VisionZip.}
+VisionZip~\cite{visionzip} rests on the observation that, in the output of popular vision encoders, a
+small set of tokens draws almost all of the attention and carries a large share of the image information. It therefore
+builds the compressed sequence from two parts. \emph{Dominant} tokens are the patches that receive the
+highest attention from the class token inside the encoder and are kept as they are. The remaining patches are not simply
+dropped: they are grouped by similarity and averaged into a small number of \emph{contextual} tokens, which
+preserves some information from the rest of the image. The selection happens once, before the language
+model, so the prefill and the KV cache contain only the kept tokens. The vision encoder, however, still
+processes every patch of every tile.
+
+\subsection{Compression inside the Language Model}
+\label{sec:related_token_llm}
+
+A second family lets the language model itself decide which visual tokens matter, using the attention
+that text tokens pay to image tokens.
+
+\paragraph{FastV.}
+FastV~\cite{fastv} starts from the finding that, after the first few layers of the language model, image
+tokens receive very little attention compared with text tokens. It lets the full sequence pass through the
+first $K$ layers, ranks the image tokens by the attention they receive at that layer, and removes the
+lowest-ranked fraction from all later layers. With $K=2$, the first two layers still see every visual
+token, so their computation and their share of the KV cache grow with the input, but the remaining layers
+operate on a much shorter sequence.
+
+\paragraph{PyramidDrop.}
+PyramidDrop~\cite{pdrop} applies the same idea gradually. It splits the language model into several stages
+and, at the end of each stage, removes a fixed share of the remaining image tokens according to the
+attention from the last instruction token. The number of visual tokens thus decreases stage by stage,
+which keeps more tokens in shallow layers, where they are still useful, than a single early cut would.
+
+\paragraph{SparseVLM.}
+SparseVLM~\cite{sparsevlm} makes the selection explicitly depend on the text. It first picks the text
+tokens whose embeddings are most similar to the visual tokens and uses them as \emph{raters}: each visual
+token is scored by the attention it receives from these raters. Sparsification proceeds progressively
+through the decoder layers, and the number of tokens removed at a layer is set adaptively from the rank of
+the text-to-visual attention block rather than fixed in advance; layers that need no removal are skipped.
+To limit the loss of information, the removed tokens are clustered and compressed into a few compact
+tokens instead of being discarded entirely.
+
+\paragraph{IF-Prune.}
+IF-Prune~\cite{ifprune} also uses a small guide VLM, but replaces attention-based importance with a
+probabilistic estimate. Its authors point out that importance maps built from the attention of a small
+model's generated answer become noisy whenever that model answers incorrectly. IF-Prune therefore adds a
+token-level variational information bottleneck to a small VLM (InternVL2.5-1B, adapted with LoRA): the
+last hidden state of each visual token, which already reflects the question through causal attention, is
+mapped by a lightweight module to a Gaussian latent variable, and the KL divergence between this posterior
+and a learned prior serves as the importance of the token. Tokens whose posterior stays close to the prior
+are regarded as uninformative. At inference, the guide needs a single forward pass over the question and
+all visual tokens, after which the main model keeps the highest-scoring visual tokens and hard-prunes the
+rest at an early decoder layer (layer 0 or 2 in the paper); one guide trained on a small model can serve
+larger models of the same family. The guide thus reads the full visual input, and when the cut is placed
+after layer 0, the main model still processes every visual token in the layers before it.
+
+\subsection{Compression for Tiled High-Resolution Inputs}
+\label{sec:related_token_hr}
+
+Tiled VLMs offer a natural signal for distributing a budget: the global thumbnail shows the whole image at
+low resolution and can indicate which crops deserve more tokens.
+
+\paragraph{HiRED.}
+HiRED~\cite{hired} is designed for this setting. It reserves a fixed fraction of the token budget for the
+full-image view and distributes the rest over the crops: the class-token attention of the full-image view
+in an early layer of the vision encoder indicates where the content of the image is, and each crop receives
+a share of the budget proportional to the attention that falls into it. Within each crop, it then keeps the tokens with the highest class-token attention in the final
+layer of the encoder. Because the selection happens before the language model, its prefill and KV cache
+stay within the budget, but every crop must still be encoded, both to read its attention and to produce the
+tokens that are kept.
+
+\paragraph{GlobalCom$^2$.}
+GlobalCom$^2$~\cite{globalcom2} likewise treats the thumbnail as a guide for the crops. It estimates from
+the global view how informative each crop is, assigns each crop its own retention ratio accordingly, and
+then compresses the tokens inside each crop with the help of global information, so that crops with more
+relevant content keep more of their tokens.
+
+\paragraph{Shared limitation.}
+All of these methods choose among tokens that have already been computed. Methods in the first and third
+families encode every tile before discarding tokens, and methods in the second family additionally run
+every visual token through the early layers of the language model. Their output is short, but the cost of
+producing it still grows with the input resolution, as quantified in \cref{sec:prelim}. \method instead
+decides which tiles to encode before the vision encoder runs, and keeps whole tiles rather than scattered
+tokens, which preserves the spatial layout of text and small objects.
+
+% ─────────────────────────────────────────────────────────────────────────────
 \section{KV Cache Compression}
 \label{sec:related_kv}
 
-For language models, the KV cache is compressed by evicting tokens with low accumulated
-attention~\cite{h2o} or by keeping attention sinks and a recent window~\cite{streamingllm}, and paged
-memory packs the caches of many requests on one GPU~\cite{pagedattention}. Eviction acts after the cache
-has been built, so it does not reduce the peak of prefilling a long visual sequence. \method never builds
-the full cache, and its fixed-size cache fits paged serving directly.
+For long text sequences, the KV cache rather than the model weights often limits how many requests a GPU
+can hold, and several methods reduce its size. H$_2$O~\cite{h2o} observes that a small set of tokens
+accumulates most of the attention over the course of generation; it keeps these ``heavy hitters'' together
+with the most recent tokens and evicts the rest. StreamingLLM~\cite{streamingllm} notes that the first
+tokens of a sequence act as attention sinks that the model relies on regardless of their content, and
+supports unbounded streams by keeping these initial tokens plus a sliding window of recent ones.
+PagedAttention~\cite{pagedattention} takes a systems view: it stores the cache in fixed-size blocks that
+need not be contiguous, which removes most fragmentation and lets one GPU pack the caches of many
+requests.
 
-\section{Zooming and Visual Search}
+Eviction methods act on a cache that has already been built, so they reduce the memory held during decoding
+but not the peak reached while prefilling a long visual sequence. Paged memory management, in turn,
+allocates whatever each request needs, so a request with many visual tokens still occupies many blocks.
+\method never builds the full cache: its cache has a fixed size set by the budget, which also makes the
+memory of each request known before it is scheduled and fits paged serving directly.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Zooming, Visual Search, and Foveation}
 \label{sec:related_zoom}
 
-Downscaling the whole image can lose small targets that fall below the resolution of a
-single patch (\cref{sec:downscale}). Zoom-in methods therefore locate relevant regions at higher
-resolution using VLM attention~\cite{vicrop}, a trained search model~\cite{vstar}, tree
-search~\cite{zoomeye,dyfo}, or an external retriever~\cite{rap}. These methods often require
-additional model passes to explore candidate regions, introducing extra inference cost.
-\method instead uses a single partial pass over a low-resolution view to identify
-which detail tiles are worth encoding. Unlike methods centered on visual exploration,
-\method integrates question-aware selection with budget-bounded execution, jointly
-controlling vision encoding, LLM prefill, and KV-cache memory.
+Downscaling the whole image keeps the cost low but can lose small targets that fall below the resolution of
+a single patch (\cref{sec:downscale}). A separate line of work therefore locates the relevant region first
+and then looks at it more closely.
+
+\paragraph{Zoom-in and visual search.}
+ViCrop~\cite{vicrop} shows that a VLM often attends to the right region even when it answers a question
+about small details incorrectly; it turns the attention or gradient maps of the model into a crop of the
+relevant area and feeds this crop back as an additional input, without any training. V$^*$~\cite{vstar}
+introduces a guided visual search mechanism: when the target is not clearly visible, a dedicated search
+model, trained for this purpose, looks for it step by step guided by the language model, and the found
+regions are kept in a visual working memory. ZoomEye~\cite{zoomeye} represents the image as a tree, whose
+root is the full image and whose children are progressively zoomed sub-regions, and navigates this tree
+with the confidence of the VLM as a guide. DyFo~\cite{dyfo} also searches without training, using Monte
+Carlo tree search in which the VLM cooperates with an external visual expert to move its focus.
+Retrieval-Augmented Perception~\cite{rap} borrows from retrieval-augmented generation: it splits the image
+into crops, retrieves those most similar to the question with an external retriever, rearranges the
+retrieved crops so that their relative positions are preserved, and searches for a suitable number of
+crops to keep.
+
+These methods improve fine-grained perception, but they usually add model passes to explore candidate
+regions, and several of them still start from, or return to, the full-resolution image. Their goal is
+higher accuracy rather than a bounded cost. \method uses a single partial pass over a low-resolution view
+to decide which detail tiles are worth encoding, and couples this selection with budget-bounded execution,
+so that vision encoding, language-model prefill, and KV-cache memory are all limited at once.
+
+\paragraph{Foveated vision.}
+Our design is inspired by foveated models of perception, which process a scene at low resolution
+everywhere and at high resolution only where it matters. The recurrent attention model~\cite{ram}
+classifies an image by taking a sequence of small high-resolution glimpses at locations chosen by a
+learned policy, so its cost depends on the number of glimpses rather than on the image size. Glance and
+Focus~\cite{glancefocus} first recognizes a downscaled version of the image and, only when this glance is
+not confident enough, attends to a few high-resolution patches chosen from the features of the glance.
+\method transfers this principle to VLMs without any training: the coverage tiles act as the glance, and
+the attention of the VLM itself, rather than a learned policy, decides where to look closely.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Summary and Positioning}
+\label{sec:related_summary}
+
+\cref{tab:related} summarizes the families reviewed in this chapter by the stage at which they select, the
+unit they keep, whether they require training, and how their vision-encoder and language-model workloads
+scale with the number of candidate tiles $N$ under a budget of $K$ tiles. Every compression method selects
+after the visual tokens of all $N$ tiles have been computed, and zoom-in methods add passes on top of
+processing the image. \method is the only approach that selects before the vision encoder and bounds both
+workloads by the budget.
+
+\begin{table}[!htbp]
+  \centering
+  \caption[Positioning of FoveaTile among related approaches]{\textbf{Positioning of \method among related approaches.} ViT and LLM give the number of tiles
+  that pass through the vision encoder and the language-model prefill, in units of $n=256$ tokens, for $N$
+  candidate tiles and a budget of $K$ tiles (as in \cref{tab:complexity}). $N\!\to\!K$: all tiles enter the
+  early layers before pruning. Zoom-in methods process the image at the input resolution of the model and
+  then additional crops, whose number depends on the search. $^{\ddagger}$IF-Prune requires a trained guide model but no training of the main
+  VLM.}
+  \label{tab:related}
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{adjustbox}{max width=\textwidth}
+  \begin{tabular}{l l l c c c}
+    \toprule
+    Family & Examples & Selection stage & Training-free & ViT & LLM \\
+    \midrule
+    Merging / pruning in or after encoder & ToMe, PruMerge, VisionZip & In / after ViT & \checkmark & $N$ & $K$ \\
+    Thumbnail-guided budget & HiRED, GlobalCom$^2$ & After ViT & \checkmark & $N$ & $K$ \\
+    Attention-based in-LLM pruning & FastV, PyramidDrop, SparseVLM & Inside LLM & \checkmark & $N$ & $N\!\to\!K$ \\
+    Guided in-LLM pruning & IF-Prune & Inside LLM & \checkmark$^{\ddagger}$ & $N$ + guide & $N\!\to\!K$ \\
+    KV-cache eviction & H$_2$O, StreamingLLM & After prefill & \checkmark & $N$ & $N$ \\
+    Zoom-in / visual search & ViCrop, ZoomEye, DyFo, RAP & Extra passes & \checkmark & image + crops & image + crops \\
+    Trained visual search & V$^*$ & Extra passes & -- & image + crops & image + crops \\
+    \midrule
+    \rowcolor{oursbg}
+    \method (ours) & -- & Before ViT & \checkmark & $K{-}a{+}S$ & $K{+}m{+}S$ \\
+    \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+\end{table}
